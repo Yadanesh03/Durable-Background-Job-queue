@@ -18,6 +18,8 @@ export interface PoolOptions {
   connectionString: string;
   max: number;
   applicationName: string;
+  /** Longest wait for a connection, opening one or queueing for a free one. Default 5000. */
+  connectionTimeoutMs?: number;
   /**
    * Client-side timeout per query. When it fires, pool.query() releases the
    * client with an error, and the pool destroys that connection instead of
@@ -33,7 +35,9 @@ export function createPool(opts: PoolOptions): pg.Pool {
     connectionString: opts.connectionString,
     max: opts.max,
     application_name: opts.applicationName,
-    connectionTimeoutMillis: 5_000,
+    // node-postgres applies this both to opening a connection and to
+    // waiting for a free one in the pool's queue.
+    connectionTimeoutMillis: opts.connectionTimeoutMs ?? 5_000,
     idleTimeoutMillis: 30_000,
     keepAlive: true,
     ...(opts.queryTimeoutMs !== undefined ? { query_timeout: opts.queryTimeoutMs } : {}),

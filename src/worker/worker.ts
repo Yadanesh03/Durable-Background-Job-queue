@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
-import type pg from 'pg';
+import pg from 'pg';
 import { createLogger, serializeError, type Logger } from '../log.ts';
 import { computeBackoffMs, DEFAULT_BACKOFF, type BackoffPolicy } from '../queue/backoff.ts';
 import { claimJobs } from '../queue/claim.ts';
@@ -92,6 +92,21 @@ export interface WorkerStats {
 }
 
 type Persisted<T> = { ok: true; value: T } | { ok: false };
+
+/**
+ * Whether retrying the same statement can succeed later. Errors that are not
+ * from PostgreSQL (waiting for a pool connection timed out, the connection
+ * was reset or refused, the client-side query timeout fired) are about
+ * reaching the database, so yes. Of PostgreSQL's own errors, only these
+ * SQLSTATE classes are: 08 connection exception, 40 transaction rollback
+ * (serialization failure, deadlock), 53 insufficient resources (e.g. too
+ * many connections), 57 operator intervention (e.g. admin shutdown), 58
+ * system error. Anything else (bad data, constraint, syntax) is permanent.
+ */
+export function isTransientDbError(err: unknown): boolean {
+  if (!(err instanceof pg.DatabaseError)) return true;
+  return ['08', '40', '53', '57', '58'].includes((err.code ?? '').slice(0, 2));
+}
 
 const RECOVERY_BATCH = 100;
 /** Heartbeats are not awaited by the timer; this bounds how many overlap. */
@@ -244,7 +259,7 @@ export class Worker {
         for (const e of stuck) {
           e.abandoned = true;
           clearTimeout(e.deadlineTimer);
-          const res = await this.persist(() => releaseJob(this.pool, e.ref), e.log, 'release');
+          const res = await this.persist(() => releaseJob(this.pool, e.ref), e, 'release');
           if (res.ok && res.value) this.stats.released++;
           e.log.warn('handler ignored abort; job released anyway', { released: res.ok && res.value });
         }
@@ -533,7 +548,7 @@ export class Worker {
     const reason: unknown = controller.signal.aborted ? controller.signal.reason : undefined;
 
     if (succeeded) {
-      const res = await this.persist(() => completeJob(this.pool, ref), log, 'complete');
+      const res = await this.persist(() => completeJob(this.pool, ref), entry, 'complete');
       if (!res.ok) return;
       if (res.value) {
         this.stats.completed++;
@@ -546,7 +561,7 @@ export class Worker {
     }
 
     if (reason instanceof WorkerShutdownError) {
-      const res = await this.persist(() => releaseJob(this.pool, ref), log, 'release');
+      const res = await this.persist(() => releaseJob(this.pool, ref), entry, 'release');
       if (!res.ok) return;
       if (res.value) {
         this.stats.released++;
@@ -565,7 +580,7 @@ export class Worker {
     // it), so it is the number of the attempt that just failed. failJob
     // ignores the delay when no attempts remain and the job goes DEAD.
     const retryDelayMs = computeBackoffMs(job.attempts, this.backoff);
-    const res = await this.persist(() => failJob(this.pool, ref, message, retryDelayMs), log, 'fail');
+    const res = await this.persist(() => failJob(this.pool, ref, message, retryDelayMs), entry, 'fail');
     if (!res.ok) return;
     if (res.value === null) {
       this.stats.leasesLost++;
@@ -580,23 +595,42 @@ export class Worker {
   }
 
   /**
-   * Retries a result write that failed with a database error. Lease loss is
-   * not an error (the write just matches no row), so it is never retried.
-   * If every try fails the job stays RUNNING with our lease; once that
-   * expires, recovery hands it to another worker, which at-least-once allows.
+   * Writes a job's result, retrying on database errors. Lease loss is not
+   * an error (the fenced write just matches no row), so it is never retried.
+   *
+   * How long to keep trying is tied to the lease, not to a fixed count.
+   * Giving up leaves the job RUNNING until its lease expires, and then
+   * another worker runs it again: a repeat execution. So while heartbeats
+   * still renew the lease, keep trying. Heartbeats use their own connection,
+   * so a pool that is merely congested (more finished jobs than connections,
+   * "timeout exceeded when trying to connect" while queueing for one) does
+   * not stop them, and the write gets through once the queue drains. If the
+   * database is really unreachable, heartbeats fail too, the local deadline
+   * passes (lease 'expired'), and we stop: from then on another worker may
+   * own the job, which is exactly when lease recovery should take over.
+   * Only transient errors earn the longer retry: a permanent one (say, a
+   * constraint violation) would fail the same way every time, and retrying
+   * it for as long as heartbeats succeed would keep the job RUNNING forever.
+   * The first few retries happen regardless, as before.
    */
-  private async persist<T>(write: () => Promise<T>, log: Logger, action: string): Promise<Persisted<T>> {
-    const delays = [200, 400, 800];
+  private async persist<T>(write: () => Promise<T>, entry: ActiveJob, action: string): Promise<Persisted<T>> {
+    const log = entry.log;
+    const MIN_TRIES = 3;
     for (let i = 0; ; i++) {
       try {
         return { ok: true, value: await write() };
       } catch (err) {
-        const delay = delays[i];
-        if (delay === undefined) {
-          log.error(`could not ${action} job; leaving it for lease recovery`, { err: serializeError(err) });
+        const leaseStillOurs = entry.lease === 'held' && !entry.abandoned;
+        if (i >= MIN_TRIES && !(leaseStillOurs && isTransientDbError(err))) {
+          log.error(`could not ${action} job; leaving it for lease recovery`, {
+            err: serializeError(err),
+            tries: i + 1,
+            lease: entry.abandoned ? 'abandoned' : entry.lease,
+          });
           return { ok: false };
         }
-        log.warn(`${action} failed; retrying`, { err: serializeError(err), retry_in_ms: delay });
+        const delay = Math.min(2_000, 200 * 2 ** i);
+        log.warn(`${action} failed; retrying`, { err: serializeError(err), retry_in_ms: delay, try: i + 1 });
         await new Promise((r) => setTimeout(r, delay));
       }
     }

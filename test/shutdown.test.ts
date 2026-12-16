@@ -7,7 +7,7 @@ import type { HandlerMap } from '../src/worker/handler.ts';
 import { Worker, type WorkerOptions } from '../src/worker/worker.ts';
 import { createTestPool, resetDb, TEST_DATABASE_URL } from './db.ts';
 import { captureLogger, deferred, getJob, waitFor } from './helpers.ts';
-import { spawnWorker, type WorkerProcess } from './worker-process.ts';
+import { spawnWorker, type TestWorkerProcess as WorkerProcess } from './worker-process.ts';
 
 let pool: pg.Pool;
 let workerPool: pg.Pool;

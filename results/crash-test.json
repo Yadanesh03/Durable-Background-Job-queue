@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-16T19:55:46.491Z",
+  "passed": true,
+  "settings": {
+    "TOTAL_JOBS": 10000,
+    "WORKERS": 8,
+    "EMAIL_MAX_ATTEMPTS": 25,
+    "FAIL_MAX_ATTEMPTS": 3,
+    "KILL_EVERY_MS": [
+      300,
+      1200
+    ],
+    "RESTART_AFTER_MS": [
+      100,
+      600
+    ],
+    "WORKER_ENV": {
+      "DATABASE_URL": "postgres://jobqueue:***@127.0.0.1:5433/jobqueue_crash",
+      "LOG_LEVEL": "warn",
+      "WORKER_CONCURRENCY": "5",
+      "WORKER_BATCH_SIZE": "5",
+      "LEASE_MS": "2000",
+      "HEARTBEAT_INTERVAL_MS": "500",
+      "RECOVERY_INTERVAL_MS": "500",
+      "POLL_INTERVAL_MS": "100",
+      "RETRY_BASE_MS": "50",
+      "RETRY_MAX_MS": "1000",
+      "SHUTDOWN_TIMEOUT_MS": "5000"
+    }
+  },
+  "machine": {
+    "platform": "Windows_NT 10.0.26300",
+    "cpu": "Intel(R) Core(TM) i3-10110U CPU @ 2.10GHz",
+    "cpus": 4,
+    "node": "v24.11.1"
+  },
+  "kills": 74,
+  "wall_time_s": 62.2,
+  "metrics": {
+    "jobs": 10000,
+    "done": 9500,
+    "dead": 500,
+    "emailJobsDead": 0,
+    "jobsLost": 0,
+    "claims": 11229,
+    "recoveredLeases": 240,
+    "releasedOnShutdown": 0,
+    "failedAttempts": 1489,
+    "executions": 11200,
+    "repeatedEmailExecutions": 203,
+    "emailJobsRunMoreThanOnce": 201,
+    "emailsRecorded": 9500,
+    "duplicateEmails": 0
+  },
+  "lease_lost_warnings": 0,
+  "violations": []
+}

@@ -13,7 +13,9 @@
     "api": "node src/api/server.ts",
     "worker": "node src/worker/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:crash": "node scripts/crash-test.ts",
+    "bench": "node scripts/bench.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

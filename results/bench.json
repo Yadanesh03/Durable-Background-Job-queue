@@ -1,0 +1,843 @@
+{
+  "date": "2026-12-16T19:53:56.220Z",
+  "duration_s": 651,
+  "method": {
+    "jobs_per_run": 3000,
+    "runs_per_config": 5,
+    "reported": "median of the runs, per metric",
+    "jobs_per_sec": "jobs / (last finished_at - run_at): drain rate of a backlog committed in one INSERT",
+    "wait": "started_at - run_at per job (database clock), p50 and p99 within a run: time queued behind that backlog, not idle pickup latency",
+    "worker_settings": {
+      "DATABASE_URL": "postgres://jobqueue:***@127.0.0.1:5433/jobqueue_bench",
+      "LOG_LEVEL": "warn",
+      "WORKER_CONCURRENCY": "50",
+      "POLL_INTERVAL_MS": "50",
+      "pool": "3 job connections + 1 control (default)",
+      "lease_ms": 30000
+    }
+  },
+  "machine": {
+    "os": "Windows_NT 10.0.26300 (win32 x64)",
+    "cpu": "Intel(R) Core(TM) i3-10110U CPU @ 2.10GHz",
+    "logical_cpus": 4,
+    "memory_gb": 11.8,
+    "node": "v24.11.1",
+    "postgres": "17.12 (Debian 17.12-1.pgdg13+1)",
+    "postgres_max_connections": 100,
+    "postgres_shared_buffers": "128MB",
+    "docker_server": "29.8.2",
+    "database_host": "127.0.0.1:5433"
+  },
+  "results": [
+    {
+      "workers": 1,
+      "batch_size": 1,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 95,
+          "p50_wait_ms": 18727.7,
+          "p99_wait_ms": 31334.5,
+          "drain_s": 31.525
+        },
+        {
+          "jobs_per_sec": 172,
+          "p50_wait_ms": 8855.2,
+          "p99_wait_ms": 17313.5,
+          "drain_s": 17.476
+        },
+        {
+          "jobs_per_sec": 98,
+          "p50_wait_ms": 20057.5,
+          "p99_wait_ms": 30429.7,
+          "drain_s": 30.675
+        },
+        {
+          "jobs_per_sec": 134,
+          "p50_wait_ms": 9691.6,
+          "p99_wait_ms": 22153.3,
+          "drain_s": 22.31
+        },
+        {
+          "jobs_per_sec": 159,
+          "p50_wait_ms": 10462.2,
+          "p99_wait_ms": 18720.9,
+          "drain_s": 18.875
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 134,
+        "p50_wait_ms": 10462.2,
+        "p99_wait_ms": 22153.3,
+        "drain_s": 22.31
+      },
+      "jobs_per_sec_min": 95,
+      "jobs_per_sec_max": 172
+    },
+    {
+      "workers": 1,
+      "batch_size": 10,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 321,
+          "p50_wait_ms": 6396,
+          "p99_wait_ms": 9274.1,
+          "drain_s": 9.353
+        },
+        {
+          "jobs_per_sec": 530,
+          "p50_wait_ms": 2793.1,
+          "p99_wait_ms": 5582.3,
+          "drain_s": 5.663
+        },
+        {
+          "jobs_per_sec": 337,
+          "p50_wait_ms": 6319.8,
+          "p99_wait_ms": 8818.3,
+          "drain_s": 8.895
+        },
+        {
+          "jobs_per_sec": 547,
+          "p50_wait_ms": 2835.7,
+          "p99_wait_ms": 5399.8,
+          "drain_s": 5.488
+        },
+        {
+          "jobs_per_sec": 412,
+          "p50_wait_ms": 4456.8,
+          "p99_wait_ms": 7204.4,
+          "drain_s": 7.276
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 412,
+        "p50_wait_ms": 4456.8,
+        "p99_wait_ms": 7204.4,
+        "drain_s": 7.276
+      },
+      "jobs_per_sec_min": 321,
+      "jobs_per_sec_max": 547
+    },
+    {
+      "workers": 1,
+      "batch_size": 50,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 412,
+          "p50_wait_ms": 3889,
+          "p99_wait_ms": 7074.1,
+          "drain_s": 7.286
+        },
+        {
+          "jobs_per_sec": 416,
+          "p50_wait_ms": 4398.4,
+          "p99_wait_ms": 7108.6,
+          "drain_s": 7.211
+        },
+        {
+          "jobs_per_sec": 568,
+          "p50_wait_ms": 2583.4,
+          "p99_wait_ms": 5220.8,
+          "drain_s": 5.283
+        },
+        {
+          "jobs_per_sec": 370,
+          "p50_wait_ms": 4095.4,
+          "p99_wait_ms": 8029,
+          "drain_s": 8.113
+        },
+        {
+          "jobs_per_sec": 373,
+          "p50_wait_ms": 2856.3,
+          "p99_wait_ms": 7964.3,
+          "drain_s": 8.047
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 412,
+        "p50_wait_ms": 3889,
+        "p99_wait_ms": 7108.6,
+        "drain_s": 7.286
+      },
+      "jobs_per_sec_min": 370,
+      "jobs_per_sec_max": 568
+    },
+    {
+      "workers": 4,
+      "batch_size": 1,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 431,
+          "p50_wait_ms": 3908.2,
+          "p99_wait_ms": 6896.5,
+          "drain_s": 6.968
+        },
+        {
+          "jobs_per_sec": 398,
+          "p50_wait_ms": 3384.5,
+          "p99_wait_ms": 7466.4,
+          "drain_s": 7.535
+        },
+        {
+          "jobs_per_sec": 330,
+          "p50_wait_ms": 5091,
+          "p99_wait_ms": 9023.5,
+          "drain_s": 9.082
+        },
+        {
+          "jobs_per_sec": 493,
+          "p50_wait_ms": 3151.7,
+          "p99_wait_ms": 6019.1,
+          "drain_s": 6.083
+        },
+        {
+          "jobs_per_sec": 409,
+          "p50_wait_ms": 3898.1,
+          "p99_wait_ms": 7262.2,
+          "drain_s": 7.33
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 409,
+        "p50_wait_ms": 3898.1,
+        "p99_wait_ms": 7262.2,
+        "drain_s": 7.33
+      },
+      "jobs_per_sec_min": 330,
+      "jobs_per_sec_max": 493
+    },
+    {
+      "workers": 4,
+      "batch_size": 10,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 714,
+          "p50_wait_ms": 2373.7,
+          "p99_wait_ms": 4120,
+          "drain_s": 4.2
+        },
+        {
+          "jobs_per_sec": 1080,
+          "p50_wait_ms": 1364.2,
+          "p99_wait_ms": 2690.2,
+          "drain_s": 2.778
+        },
+        {
+          "jobs_per_sec": 859,
+          "p50_wait_ms": 1682.8,
+          "p99_wait_ms": 3359.7,
+          "drain_s": 3.493
+        },
+        {
+          "jobs_per_sec": 895,
+          "p50_wait_ms": 1657.2,
+          "p99_wait_ms": 3247.7,
+          "drain_s": 3.352
+        },
+        {
+          "jobs_per_sec": 1011,
+          "p50_wait_ms": 1602.1,
+          "p99_wait_ms": 2867.9,
+          "drain_s": 2.967
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 895,
+        "p50_wait_ms": 1657.2,
+        "p99_wait_ms": 3247.7,
+        "drain_s": 3.352
+      },
+      "jobs_per_sec_min": 714,
+      "jobs_per_sec_max": 1080
+    },
+    {
+      "workers": 4,
+      "batch_size": 50,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 880,
+          "p50_wait_ms": 1987.3,
+          "p99_wait_ms": 3268,
+          "drain_s": 3.411
+        },
+        {
+          "jobs_per_sec": 517,
+          "p50_wait_ms": 2716.7,
+          "p99_wait_ms": 5555.8,
+          "drain_s": 5.8
+        },
+        {
+          "jobs_per_sec": 1237,
+          "p50_wait_ms": 1203.1,
+          "p99_wait_ms": 2307.1,
+          "drain_s": 2.424
+        },
+        {
+          "jobs_per_sec": 780,
+          "p50_wait_ms": 2543.1,
+          "p99_wait_ms": 3688.6,
+          "drain_s": 3.844
+        },
+        {
+          "jobs_per_sec": 780,
+          "p50_wait_ms": 1663,
+          "p99_wait_ms": 3684.5,
+          "drain_s": 3.844
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 780,
+        "p50_wait_ms": 1987.3,
+        "p99_wait_ms": 3684.5,
+        "drain_s": 3.844
+      },
+      "jobs_per_sec_min": 517,
+      "jobs_per_sec_max": 1237
+    },
+    {
+      "workers": 16,
+      "batch_size": 1,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 463,
+          "p50_wait_ms": 3961.2,
+          "p99_wait_ms": 6406.6,
+          "drain_s": 6.475
+        },
+        {
+          "jobs_per_sec": 653,
+          "p50_wait_ms": 2265.2,
+          "p99_wait_ms": 4537,
+          "drain_s": 4.597
+        },
+        {
+          "jobs_per_sec": 709,
+          "p50_wait_ms": 1989,
+          "p99_wait_ms": 4083,
+          "drain_s": 4.229
+        },
+        {
+          "jobs_per_sec": 705,
+          "p50_wait_ms": 2512.2,
+          "p99_wait_ms": 4170.4,
+          "drain_s": 4.256
+        },
+        {
+          "jobs_per_sec": 764,
+          "p50_wait_ms": 1874.6,
+          "p99_wait_ms": 3809.8,
+          "drain_s": 3.924
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 705,
+        "p50_wait_ms": 2265.2,
+        "p99_wait_ms": 4170.4,
+        "drain_s": 4.256
+      },
+      "jobs_per_sec_min": 463,
+      "jobs_per_sec_max": 764
+    },
+    {
+      "workers": 16,
+      "batch_size": 10,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 894,
+          "p50_wait_ms": 1842.1,
+          "p99_wait_ms": 3076,
+          "drain_s": 3.356
+        },
+        {
+          "jobs_per_sec": 1651,
+          "p50_wait_ms": 886.4,
+          "p99_wait_ms": 1685.7,
+          "drain_s": 1.817
+        },
+        {
+          "jobs_per_sec": 1260,
+          "p50_wait_ms": 1264,
+          "p99_wait_ms": 2225.8,
+          "drain_s": 2.38
+        },
+        {
+          "jobs_per_sec": 1485,
+          "p50_wait_ms": 931.2,
+          "p99_wait_ms": 1876.2,
+          "drain_s": 2.021
+        },
+        {
+          "jobs_per_sec": 1630,
+          "p50_wait_ms": 816.7,
+          "p99_wait_ms": 1659.1,
+          "drain_s": 1.84
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 1485,
+        "p50_wait_ms": 931.2,
+        "p99_wait_ms": 1876.2,
+        "drain_s": 2.021
+      },
+      "jobs_per_sec_min": 894,
+      "jobs_per_sec_max": 1651
+    },
+    {
+      "workers": 16,
+      "batch_size": 50,
+      "handler": "noop",
+      "runs": [
+        {
+          "jobs_per_sec": 1102,
+          "p50_wait_ms": 1260.9,
+          "p99_wait_ms": 2365.5,
+          "drain_s": 2.723
+        },
+        {
+          "jobs_per_sec": 1680,
+          "p50_wait_ms": 586.5,
+          "p99_wait_ms": 1486.1,
+          "drain_s": 1.785
+        },
+        {
+          "jobs_per_sec": 1479,
+          "p50_wait_ms": 608.4,
+          "p99_wait_ms": 1689.5,
+          "drain_s": 2.028
+        },
+        {
+          "jobs_per_sec": 1825,
+          "p50_wait_ms": 551.5,
+          "p99_wait_ms": 1357.1,
+          "drain_s": 1.644
+        },
+        {
+          "jobs_per_sec": 1662,
+          "p50_wait_ms": 604.3,
+          "p99_wait_ms": 1422.2,
+          "drain_s": 1.805
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 1662,
+        "p50_wait_ms": 604.3,
+        "p99_wait_ms": 1486.1,
+        "drain_s": 1.805
+      },
+      "jobs_per_sec_min": 1102,
+      "jobs_per_sec_max": 1825
+    },
+    {
+      "workers": 1,
+      "batch_size": 1,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 132,
+          "p50_wait_ms": 14346.9,
+          "p99_wait_ms": 22144.7,
+          "drain_s": 22.769
+        },
+        {
+          "jobs_per_sec": 136,
+          "p50_wait_ms": 9346.5,
+          "p99_wait_ms": 21845.4,
+          "drain_s": 22.069
+        },
+        {
+          "jobs_per_sec": 153,
+          "p50_wait_ms": 8119.2,
+          "p99_wait_ms": 19404.9,
+          "drain_s": 19.58
+        },
+        {
+          "jobs_per_sec": 167,
+          "p50_wait_ms": 8257.2,
+          "p99_wait_ms": 17723.2,
+          "drain_s": 17.912
+        },
+        {
+          "jobs_per_sec": 161,
+          "p50_wait_ms": 10734.4,
+          "p99_wait_ms": 18410.1,
+          "drain_s": 18.612
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 153,
+        "p50_wait_ms": 9346.5,
+        "p99_wait_ms": 19404.9,
+        "drain_s": 19.58
+      },
+      "jobs_per_sec_min": 132,
+      "jobs_per_sec_max": 167
+    },
+    {
+      "workers": 1,
+      "batch_size": 10,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 469,
+          "p50_wait_ms": 3330.6,
+          "p99_wait_ms": 6317.7,
+          "drain_s": 6.393
+        },
+        {
+          "jobs_per_sec": 376,
+          "p50_wait_ms": 4519.4,
+          "p99_wait_ms": 7843.3,
+          "drain_s": 7.98
+        },
+        {
+          "jobs_per_sec": 510,
+          "p50_wait_ms": 3042.2,
+          "p99_wait_ms": 5743.1,
+          "drain_s": 5.881
+        },
+        {
+          "jobs_per_sec": 332,
+          "p50_wait_ms": 6089.8,
+          "p99_wait_ms": 8955,
+          "drain_s": 9.043
+        },
+        {
+          "jobs_per_sec": 462,
+          "p50_wait_ms": 3372,
+          "p99_wait_ms": 6318.9,
+          "drain_s": 6.488
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 462,
+        "p50_wait_ms": 3372,
+        "p99_wait_ms": 6318.9,
+        "drain_s": 6.488
+      },
+      "jobs_per_sec_min": 332,
+      "jobs_per_sec_max": 510
+    },
+    {
+      "workers": 1,
+      "batch_size": 50,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 313,
+          "p50_wait_ms": 6096.4,
+          "p99_wait_ms": 9406,
+          "drain_s": 9.587
+        },
+        {
+          "jobs_per_sec": 386,
+          "p50_wait_ms": 3615.4,
+          "p99_wait_ms": 7383.6,
+          "drain_s": 7.764
+        },
+        {
+          "jobs_per_sec": 343,
+          "p50_wait_ms": 3990.6,
+          "p99_wait_ms": 8591.8,
+          "drain_s": 8.753
+        },
+        {
+          "jobs_per_sec": 238,
+          "p50_wait_ms": 3620.5,
+          "p99_wait_ms": 12398,
+          "drain_s": 12.591
+        },
+        {
+          "jobs_per_sec": 395,
+          "p50_wait_ms": 3818.7,
+          "p99_wait_ms": 7378.6,
+          "drain_s": 7.592
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 343,
+        "p50_wait_ms": 3818.7,
+        "p99_wait_ms": 8591.8,
+        "drain_s": 8.753
+      },
+      "jobs_per_sec_min": 238,
+      "jobs_per_sec_max": 395
+    },
+    {
+      "workers": 4,
+      "batch_size": 1,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 343,
+          "p50_wait_ms": 3467.6,
+          "p99_wait_ms": 8516.1,
+          "drain_s": 8.741
+        },
+        {
+          "jobs_per_sec": 420,
+          "p50_wait_ms": 4052.3,
+          "p99_wait_ms": 7047.2,
+          "drain_s": 7.14
+        },
+        {
+          "jobs_per_sec": 475,
+          "p50_wait_ms": 3015.6,
+          "p99_wait_ms": 6208.9,
+          "drain_s": 6.31
+        },
+        {
+          "jobs_per_sec": 415,
+          "p50_wait_ms": 3924.8,
+          "p99_wait_ms": 7143.3,
+          "drain_s": 7.227
+        },
+        {
+          "jobs_per_sec": 499,
+          "p50_wait_ms": 3024.5,
+          "p99_wait_ms": 5932.4,
+          "drain_s": 6.011
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 420,
+        "p50_wait_ms": 3467.6,
+        "p99_wait_ms": 7047.2,
+        "drain_s": 7.14
+      },
+      "jobs_per_sec_min": 343,
+      "jobs_per_sec_max": 499
+    },
+    {
+      "workers": 4,
+      "batch_size": 10,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 881,
+          "p50_wait_ms": 1919.2,
+          "p99_wait_ms": 3287.2,
+          "drain_s": 3.405
+        },
+        {
+          "jobs_per_sec": 992,
+          "p50_wait_ms": 1424.1,
+          "p99_wait_ms": 2932.8,
+          "drain_s": 3.023
+        },
+        {
+          "jobs_per_sec": 885,
+          "p50_wait_ms": 1798.9,
+          "p99_wait_ms": 3321.6,
+          "drain_s": 3.391
+        },
+        {
+          "jobs_per_sec": 1012,
+          "p50_wait_ms": 1490.4,
+          "p99_wait_ms": 2823.2,
+          "drain_s": 2.965
+        },
+        {
+          "jobs_per_sec": 952,
+          "p50_wait_ms": 1626.8,
+          "p99_wait_ms": 2941.3,
+          "drain_s": 3.151
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 952,
+        "p50_wait_ms": 1626.8,
+        "p99_wait_ms": 2941.3,
+        "drain_s": 3.151
+      },
+      "jobs_per_sec_min": 881,
+      "jobs_per_sec_max": 1012
+    },
+    {
+      "workers": 4,
+      "batch_size": 50,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 763,
+          "p50_wait_ms": 1972.4,
+          "p99_wait_ms": 3764.4,
+          "drain_s": 3.931
+        },
+        {
+          "jobs_per_sec": 1021,
+          "p50_wait_ms": 1356.8,
+          "p99_wait_ms": 2675.5,
+          "drain_s": 2.937
+        },
+        {
+          "jobs_per_sec": 1122,
+          "p50_wait_ms": 1267.9,
+          "p99_wait_ms": 2540.1,
+          "drain_s": 2.673
+        },
+        {
+          "jobs_per_sec": 1032,
+          "p50_wait_ms": 1293.2,
+          "p99_wait_ms": 2748.7,
+          "drain_s": 2.907
+        },
+        {
+          "jobs_per_sec": 653,
+          "p50_wait_ms": 1668.8,
+          "p99_wait_ms": 4205.5,
+          "drain_s": 4.594
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 1021,
+        "p50_wait_ms": 1356.8,
+        "p99_wait_ms": 2748.7,
+        "drain_s": 2.937
+      },
+      "jobs_per_sec_min": 653,
+      "jobs_per_sec_max": 1122
+    },
+    {
+      "workers": 16,
+      "batch_size": 1,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 570,
+          "p50_wait_ms": 3247.3,
+          "p99_wait_ms": 5190.4,
+          "drain_s": 5.267
+        },
+        {
+          "jobs_per_sec": 621,
+          "p50_wait_ms": 2295.5,
+          "p99_wait_ms": 4755,
+          "drain_s": 4.832
+        },
+        {
+          "jobs_per_sec": 743,
+          "p50_wait_ms": 2087.1,
+          "p99_wait_ms": 3963.6,
+          "drain_s": 4.038
+        },
+        {
+          "jobs_per_sec": 683,
+          "p50_wait_ms": 2170.6,
+          "p99_wait_ms": 4313.8,
+          "drain_s": 4.394
+        },
+        {
+          "jobs_per_sec": 703,
+          "p50_wait_ms": 2265.7,
+          "p99_wait_ms": 4182.9,
+          "drain_s": 4.266
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 683,
+        "p50_wait_ms": 2265.7,
+        "p99_wait_ms": 4313.8,
+        "drain_s": 4.394
+      },
+      "jobs_per_sec_min": 570,
+      "jobs_per_sec_max": 743
+    },
+    {
+      "workers": 16,
+      "batch_size": 10,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 1202,
+          "p50_wait_ms": 1382.3,
+          "p99_wait_ms": 2323.8,
+          "drain_s": 2.495
+        },
+        {
+          "jobs_per_sec": 1481,
+          "p50_wait_ms": 842.1,
+          "p99_wait_ms": 1846.4,
+          "drain_s": 2.025
+        },
+        {
+          "jobs_per_sec": 1532,
+          "p50_wait_ms": 934,
+          "p99_wait_ms": 1820.6,
+          "drain_s": 1.958
+        },
+        {
+          "jobs_per_sec": 1711,
+          "p50_wait_ms": 773.9,
+          "p99_wait_ms": 1558.7,
+          "drain_s": 1.753
+        },
+        {
+          "jobs_per_sec": 1554,
+          "p50_wait_ms": 945.2,
+          "p99_wait_ms": 1779,
+          "drain_s": 1.93
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 1532,
+        "p50_wait_ms": 934,
+        "p99_wait_ms": 1820.6,
+        "drain_s": 1.958
+      },
+      "jobs_per_sec_min": 1202,
+      "jobs_per_sec_max": 1711
+    },
+    {
+      "workers": 16,
+      "batch_size": 50,
+      "handler": "sleep20",
+      "runs": [
+        {
+          "jobs_per_sec": 885,
+          "p50_wait_ms": 1357.9,
+          "p99_wait_ms": 2926.6,
+          "drain_s": 3.39
+        },
+        {
+          "jobs_per_sec": 1623,
+          "p50_wait_ms": 627.1,
+          "p99_wait_ms": 1518,
+          "drain_s": 1.848
+        },
+        {
+          "jobs_per_sec": 1030,
+          "p50_wait_ms": 664.8,
+          "p99_wait_ms": 2407.6,
+          "drain_s": 2.914
+        },
+        {
+          "jobs_per_sec": 1191,
+          "p50_wait_ms": 791.5,
+          "p99_wait_ms": 1986.2,
+          "drain_s": 2.518
+        },
+        {
+          "jobs_per_sec": 1513,
+          "p50_wait_ms": 701.6,
+          "p99_wait_ms": 1665,
+          "drain_s": 1.983
+        }
+      ],
+      "median": {
+        "jobs_per_sec": 1191,
+        "p50_wait_ms": 701.6,
+        "p99_wait_ms": 1986.2,
+        "drain_s": 2.518
+      },
+      "jobs_per_sec_min": 885,
+      "jobs_per_sec_max": 1623
+    }
+  ]
+}
