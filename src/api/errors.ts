@@ -2,7 +2,7 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Logger } from '../log.ts';
 import { serializeError } from '../log.ts';
-import { IdempotencyConflictError } from '../queue/enqueue.ts';
+import { IdempotencyConflictError, InvalidJobInputError } from '../queue/enqueue.ts';
 
 /**
  * Every error response has the same shape:
@@ -40,6 +40,15 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
         code: 'validation_error',
         message: 'request is invalid',
         details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      };
+    } else if (err instanceof InvalidJobInputError) {
+      // The API schema catches these first; this covers any route that
+      // passes input to enqueue() without that schema.
+      status = 400;
+      body = {
+        code: 'validation_error',
+        message: 'request is invalid',
+        details: [{ path: err.path.join('.'), message: err.message }],
       };
     } else if (err instanceof IdempotencyConflictError) {
       status = 409;

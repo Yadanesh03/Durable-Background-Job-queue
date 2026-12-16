@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { findUnstorableText, unstorableReason } from '../queue/storable-text.ts';
 
 const MAX_DELAY_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -21,6 +22,16 @@ export const createJobBody = z
   .refine((b) => !(b.run_at !== undefined && b.delay_ms !== undefined), {
     message: 'run_at and delay_ms are mutually exclusive',
     path: ['delay_ms'],
+  })
+  // Valid JSON and valid JS strings, but not storable by PostgreSQL: without
+  // this check they reach the database and come back as a 500.
+  .superRefine((b, ctx) => {
+    const badPayload = findUnstorableText(b.payload);
+    if (badPayload) {
+      ctx.addIssue({ code: 'custom', message: badPayload.reason, path: ['payload', ...badPayload.path] });
+    }
+    const badKey = b.idempotency_key === undefined ? null : unstorableReason(b.idempotency_key);
+    if (badKey) ctx.addIssue({ code: 'custom', message: badKey, path: ['idempotency_key'] });
   });
 
 export type CreateJobBody = z.infer<typeof createJobBody>;

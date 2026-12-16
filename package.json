@@ -11,6 +11,7 @@
     "db:down": "docker compose down",
     "migrate": "node src/db/migrate.ts",
     "api": "node src/api/server.ts",
+    "worker": "node src/worker/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

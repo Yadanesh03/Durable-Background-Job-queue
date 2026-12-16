@@ -32,3 +32,35 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const e = apiEnvSchema.parse(env);
   return { databaseUrl: e.DATABASE_URL, host: e.HOST, port: e.PORT, poolMax: e.API_POOL_MAX };
 }
+
+const workerEnvSchema = z.object({
+  DATABASE_URL: z.string().min(1).default(DEFAULT_DATABASE_URL),
+  WORKER_ID: z.string().min(1).max(200).optional(),
+  WORKER_CONCURRENCY: intFromEnv(10, 1, 1000),
+  // 4 connections per worker: 16 workers use 64 of PostgreSQL's 100.
+  // Handlers and completions share the pool and simply queue for it.
+  WORKER_POOL_MAX: intFromEnv(4, 1, 50),
+  LEASE_MS: intFromEnv(30_000, 500, 3_600_000),
+  POLL_INTERVAL_MS: intFromEnv(250, 10, 60_000),
+});
+
+export interface WorkerConfig {
+  databaseUrl: string;
+  workerId: string | undefined;
+  concurrency: number;
+  poolMax: number;
+  leaseMs: number;
+  pollIntervalMs: number;
+}
+
+export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
+  const e = workerEnvSchema.parse(env);
+  return {
+    databaseUrl: e.DATABASE_URL,
+    workerId: e.WORKER_ID,
+    concurrency: e.WORKER_CONCURRENCY,
+    poolMax: e.WORKER_POOL_MAX,
+    leaseMs: e.LEASE_MS,
+    pollIntervalMs: e.POLL_INTERVAL_MS,
+  };
+}

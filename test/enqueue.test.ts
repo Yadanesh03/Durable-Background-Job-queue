@@ -1,6 +1,8 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { enqueue, IdempotencyConflictError } from '../src/queue/enqueue.ts';
+import { enqueue, IdempotencyConflictError, InvalidJobInputError } from '../src/queue/enqueue.ts';
+import { claimJobs } from '../src/queue/claim.ts';
+import { findUnstorableText } from '../src/queue/storable-text.ts';
 import { connectClient, createTestPool, resetDb } from './db.ts';
 
 let pool: pg.Pool;
@@ -135,6 +137,10 @@ describe('idempotency keys', () => {
       await client.query(`INSERT INTO orders (customer_email, item, amount_cents) VALUES ('y@example.com', 'b', 2)`);
       await client.query('COMMIT');
     } finally {
+      // If an assertion failed mid-transaction, roll back so the client does
+      // not go back to the pool inside an aborted transaction and break the
+      // next test. After COMMIT this is a harmless no-op.
+      await client.query('ROLLBACK').catch(() => undefined);
       client.release();
     }
     const { rows } = await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM orders');
@@ -210,6 +216,10 @@ describe('transactional enqueue', () => {
       expect(await countJobs()).toBe(0);
       await client.query('ROLLBACK');
     } finally {
+      // If an assertion failed mid-transaction, roll back so the client does
+      // not go back to the pool inside an aborted transaction and break the
+      // next test. After COMMIT this is a harmless no-op.
+      await client.query('ROLLBACK').catch(() => undefined);
       client.release();
     }
     expect(await countJobs()).toBe(0);
@@ -225,8 +235,134 @@ describe('transactional enqueue', () => {
       await enqueue(client, { type: 'send_email' });
       await client.query('COMMIT');
     } finally {
+      // If an assertion failed mid-transaction, roll back so the client does
+      // not go back to the pool inside an aborted transaction and break the
+      // next test. After COMMIT this is a harmless no-op.
+      await client.query('ROLLBACK').catch(() => undefined);
       client.release();
     }
     expect(await countJobs()).toBe(1);
+  });
+});
+
+describe('run_at in the past', () => {
+  it('is stored as now, on the database clock', async () => {
+    const before = (await pool.query<{ t: string }>('SELECT now()::text AS t')).rows[0]!.t;
+    const { job } = await enqueue(pool, { type: 'noop', priority: 2, runAt: new Date('2000-01-01T00:00:00Z') });
+    const after = (await pool.query<{ t: string }>('SELECT now()::text AS t')).rows[0]!.t;
+    // Compared in SQL, at full microsecond precision.
+    const { rows } = await pool.query<{ ok: boolean; offset_min: number }>(
+      `SELECT run_at BETWEEN $2::timestamptz AND $3::timestamptz AS ok,
+              extract(epoch FROM run_at - sort_at)::float8 / 60 AS offset_min
+       FROM jobs WHERE id = $1`,
+      [job.id, before, after],
+    );
+    expect(rows[0]).toEqual({ ok: true, offset_min: 2 });
+  });
+
+  it('inside a transaction, a past run_at becomes the transaction’s now()', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const txNow = (await client.query<{ t: Date }>('SELECT now() AS t')).rows[0]!.t;
+      const { job } = await enqueue(client, { type: 'noop', runAt: new Date(Date.now() - 3_600_000) });
+      expect(job.run_at).toEqual(txNow);
+      await client.query('COMMIT');
+    } finally {
+      // If an assertion failed mid-transaction, roll back so the client does
+      // not go back to the pool inside an aborted transaction and break the
+      // next test. After COMMIT this is a harmless no-op.
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
+
+  it('cannot make a job jump ahead of a priority 9 job', async () => {
+    const { job: urgent } = await enqueue(pool, { type: 'urgent', priority: 9 });
+    const { job: hourOld } = await enqueue(pool, { type: 'backdated', runAt: new Date(Date.now() - 3_600_000) });
+    const { job: ancient } = await enqueue(pool, { type: 'backdated', runAt: new Date('1970-01-01T00:00:00Z') });
+    const claimed = await claimJobs(pool, { workerId: 'w', limit: 3, leaseMs: 30_000 });
+    expect(claimed.map((j) => j.id)).toEqual([urgent.id, hourOld.id, ancient.id]);
+  });
+
+  it('a future run_at is kept exactly', async () => {
+    const at = new Date(Date.now() + 3_600_000);
+    const { job } = await enqueue(pool, { type: 'noop', runAt: at });
+    expect(job.run_at).toEqual(at);
+  });
+});
+
+describe('payload null', () => {
+  async function storedType(id: string): Promise<string> {
+    const { rows } = await pool.query<{ t: string }>('SELECT jsonb_typeof(payload) AS t FROM jobs WHERE id = $1', [id]);
+    return rows[0]!.t;
+  }
+
+  it('is stored as JSON null; only a missing payload becomes {}', async () => {
+    const { job: nullJob } = await enqueue(pool, { type: 'noop', payload: null });
+    expect(nullJob.payload).toBeNull();
+    expect(await storedType(nullJob.id)).toBe('null');
+
+    const { job: missing } = await enqueue(pool, { type: 'noop' });
+    expect(missing.payload).toEqual({});
+    expect(await storedType(missing.id)).toBe('object');
+  });
+
+  it('null and {} are different requests for idempotency', async () => {
+    const first = await enqueue(pool, { type: 'noop', payload: null, idempotencyKey: 'n' });
+    const again = await enqueue(pool, { type: 'noop', payload: null, idempotencyKey: 'n' });
+    expect(again).toMatchObject({ created: false, job: { id: first.job.id } });
+    await expect(enqueue(pool, { type: 'noop', idempotencyKey: 'n' })).rejects.toBeInstanceOf(IdempotencyConflictError);
+  });
+});
+
+describe('text PostgreSQL cannot store', () => {
+  const cases: [string, Parameters<typeof enqueue>[1], (string | number)[]][] = [
+    ['NUL in a payload string', { type: 'x', payload: { note: 'a\u0000b' } }, ['payload', 'note']],
+    ['NUL in a payload key', { type: 'x', payload: { ok: 1, 'k\u0000': 1 } }, ['payload', 'k\u0000']],
+    ['a lone high surrogate deep in the payload', { type: 'x', payload: { items: ['ok', { name: 'x\ud800' }] } }, ['payload', 'items', 1, 'name']],
+    ['a lone low surrogate as the whole payload', { type: 'x', payload: '\udc00' }, ['payload']],
+    ['a lone surrogate in a payload key', { type: 'x', payload: { '\ud800': true } }, ['payload', '\ud800']],
+    ['NUL in the idempotency key', { type: 'x', idempotencyKey: 'key\u0000' }, ['idempotency_key']],
+    ['a lone surrogate in the idempotency key', { type: 'x', idempotencyKey: 'key\ud800' }, ['idempotency_key']],
+  ];
+
+  it.each(cases)('rejects %s before touching the database', async (_name, input, path) => {
+    const err = await enqueue(pool, input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvalidJobInputError);
+    expect((err as InvalidJobInputError).path).toEqual(path);
+    expect(await countJobs()).toBe(0);
+  });
+
+  it('a rejected value does not abort the caller’s transaction', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await expect(enqueue(client, { type: 'x', payload: { a: '\u0000' } })).rejects.toBeInstanceOf(InvalidJobInputError);
+      await enqueue(client, { type: 'x', payload: { a: 'fine' } });
+      await client.query('COMMIT');
+    } finally {
+      // If an assertion failed mid-transaction, roll back so the client does
+      // not go back to the pool inside an aborted transaction and break the
+      // next test. After COMMIT this is a harmless no-op.
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+    expect(await countJobs()).toBe(1);
+  });
+
+  it('accepts valid non-ASCII text, including surrogate pairs (emoji)', async () => {
+    const payload = { greeting: 'héllo 世界 😀', '😀': ['ok'] };
+    const { job } = await enqueue(pool, { type: 'x', payload, idempotencyKey: 'clé-😀' });
+    expect(job.payload).toEqual(payload);
+    expect(job.idempotency_key).toBe('clé-😀');
+  });
+
+  it('handles very deeply nested payloads without recursion', () => {
+    let deep: unknown = 'x\u0000';
+    for (let i = 0; i < 100_000; i++) deep = [deep];
+    const found = findUnstorableText(deep);
+    expect(found?.path).toHaveLength(100_000);
+    expect(found?.path.every((p) => p === 0)).toBe(true);
   });
 });

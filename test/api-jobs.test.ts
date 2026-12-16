@@ -150,3 +150,58 @@ describe('HTTP basics', () => {
     expect(ok.status).toBe(404);
   });
 });
+
+describe('POST /jobs: Phase 1 fixes', () => {
+  it('treats a run_at in the past as now', async () => {
+    const urgent = await postJson(`${app.baseUrl}/jobs`, { type: 'urgent', priority: 9 });
+    const res = await postJson(`${app.baseUrl}/jobs`, { type: 'backdated', run_at: '2000-01-01T00:00:00Z' });
+    expect(res.status).toBe(201);
+    // Stored at the database's now(): after the urgent job, never in 2000.
+    expect(new Date(res.body.job.run_at).getTime()).toBeGreaterThanOrEqual(new Date(urgent.body.job.run_at).getTime());
+    expect(res.body.job.sort_at).toBe(res.body.job.run_at);
+    expect(new Date(res.body.job.sort_at).getTime()).toBeGreaterThan(new Date(urgent.body.job.sort_at).getTime());
+  });
+
+  it('stores payload: null as JSON null, and a missing payload as {}', async () => {
+    const withNull = await postJson(`${app.baseUrl}/jobs`, { type: 'x', payload: null });
+    const missing = await postJson(`${app.baseUrl}/jobs`, { type: 'x' });
+    expect(withNull.status).toBe(201);
+    expect(withNull.body.job.payload).toBeNull();
+    expect(missing.body.job.payload).toEqual({});
+    const { rows } = await pool.query<{ id: string; t: string }>(
+      'SELECT id, jsonb_typeof(payload) AS t FROM jobs ORDER BY id',
+    );
+    expect(rows).toEqual([
+      { id: withNull.body.job.id, t: 'null' },
+      { id: missing.body.job.id, t: 'object' },
+    ]);
+  });
+
+  // Raw bodies, exactly as a client would send them: JSON escapes for NUL
+  // and for a lone surrogate are valid JSON, but PostgreSQL cannot store them.
+  it.each([
+    ['NUL in a payload string', '{"type":"x","payload":{"note":"a\\u0000b"}}', 'payload.note'],
+    ['NUL in a payload key', '{"type":"x","payload":{"k\\u0000":1}}', 'payload.k\u0000'],
+    ['a lone surrogate in the payload', '{"type":"x","payload":{"items":[{"name":"\\ud800"}]}}', 'payload.items.0.name'],
+    ['a lone surrogate as the payload', '{"type":"x","payload":"\\udc00"}', 'payload'],
+    ['NUL in the idempotency key', '{"type":"x","idempotency_key":"k\\u0000"}', 'idempotency_key'],
+    ['a lone surrogate in the idempotency key', '{"type":"x","idempotency_key":"k\\ud800"}', 'idempotency_key'],
+  ])('returns 400 validation_error for %s', async (_name, rawBody, path) => {
+    const res = await postJson(`${app.baseUrl}/jobs`, rawBody);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('validation_error');
+    expect(res.body.error.details).toContainEqual({ path, message: expect.any(String) });
+    const { rows } = await pool.query('SELECT 1 FROM jobs');
+    expect(rows).toHaveLength(0);
+  });
+
+  it('still accepts valid non-ASCII text and emoji', async () => {
+    const res = await postJson(`${app.baseUrl}/jobs`, {
+      type: 'x',
+      payload: { text: 'héllo 世界 😀' },
+      idempotency_key: 'clé-😀',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.job.payload).toEqual({ text: 'héllo 世界 😀' });
+  });
+});

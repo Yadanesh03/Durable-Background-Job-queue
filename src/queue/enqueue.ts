@@ -1,14 +1,19 @@
 import type { Queryable } from '../db/pool.ts';
+import { findUnstorableText, unstorableReason } from './storable-text.ts';
 import { JOB_COLUMNS, type Job } from './types.ts';
 
 export interface EnqueueInput {
   type: string;
+  /** Any JSON value. Omitted means {}; null is stored as JSON null. */
   payload?: unknown;
   /** 0-9, 9 is most urgent. Default 0. */
   priority?: number;
   /** Default 5. */
   maxAttempts?: number;
-  /** Absolute earliest run time. Mutually exclusive with delayMs. */
+  /**
+   * Absolute earliest run time. A time in the past is treated as now
+   * (database clock). Mutually exclusive with delayMs.
+   */
   runAt?: Date;
   /** Run no earlier than this many ms from now (database clock). */
   delayMs?: number;
@@ -19,6 +24,17 @@ export interface EnqueueResult {
   job: Job;
   /** false when an existing job with the same idempotency key was returned. */
   created: boolean;
+}
+
+/** The input contains a value PostgreSQL cannot store (see storable-text.ts). */
+export class InvalidJobInputError extends Error {
+  /** Field path, e.g. ['payload', 'items', 0, 'name']. */
+  readonly path: (string | number)[];
+  constructor(path: (string | number)[], reason: string) {
+    super(`${path.join('.')} ${reason}`);
+    this.name = 'InvalidJobInputError';
+    this.path = path;
+  }
 }
 
 /** Same idempotency key, but the request differs from the one stored. */
@@ -54,10 +70,21 @@ export async function enqueue(db: Queryable, input: EnqueueInput): Promise<Enque
   }
   const priority = input.priority ?? 0;
   const maxAttempts = input.maxAttempts ?? 5;
+  // Only a missing payload becomes {}. An explicit null is a real JSON value
+  // and is stored as JSON null (`?? {}` here would silently replace it).
+  const payload = input.payload === undefined ? {} : input.payload;
+  const key = input.idempotencyKey ?? null;
+
+  // Reject what PostgreSQL cannot store before sending anything, so a bad
+  // value never becomes a database error inside the caller's transaction.
+  const badPayload = findUnstorableText(payload);
+  if (badPayload) throw new InvalidJobInputError(['payload', ...badPayload.path], badPayload.reason);
+  const badKeyReason = key === null ? null : unstorableReason(key);
+  if (badKeyReason) throw new InvalidJobInputError(['idempotency_key'], badKeyReason);
+
   // JSON.stringify + ::jsonb, because node-postgres would otherwise turn a JS
   // array into a PostgreSQL array literal instead of a JSON array.
-  const payloadJson = JSON.stringify(input.payload ?? {});
-  const key = input.idempotencyKey ?? null;
+  const payloadJson = JSON.stringify(payload);
 
   // Two passes cover one rare race: the conflicting row is deleted between
   // our INSERT and our SELECT. A second INSERT then succeeds.
@@ -66,8 +93,17 @@ export async function enqueue(db: Queryable, input: EnqueueInput): Promise<Enque
       `INSERT INTO jobs (type, payload, priority, max_attempts, run_at, sort_at, idempotency_key)
        SELECT $1::text, $2::jsonb, $3::int, $4::int, r.run_at, r.run_at - make_interval(mins => $3::int), $5::text
        FROM (
-         -- run_at comes from the database clock unless the caller gave one.
-         SELECT COALESCE($6::timestamptz, now() + $7::double precision * interval '1 millisecond') AS run_at
+         -- A run_at in the past is treated as now(). Otherwise a caller could
+         -- backdate a job to get an early sort_at and jump ahead of priority 9
+         -- jobs: run_at an hour ago is worth more than any priority (9 min).
+         -- now() is the database clock, like every other scheduling decision.
+         -- Not GREATEST alone: GREATEST ignores NULLs, so a missing run_at
+         -- would become now() and silently drop the delay.
+         SELECT CASE
+                  WHEN $6::timestamptz IS NULL
+                    THEN now() + $7::double precision * interval '1 millisecond'
+                  ELSE GREATEST($6::timestamptz, now())
+                END AS run_at
        ) AS r
        ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING ${JOB_COLUMNS}`,
