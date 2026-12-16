@@ -4,12 +4,22 @@ import type pg from 'pg';
 import { createLogger, serializeError, type Logger } from '../log.ts';
 import { computeBackoffMs, DEFAULT_BACKOFF, type BackoffPolicy } from '../queue/backoff.ts';
 import { claimJobs } from '../queue/claim.ts';
-import { completeJob, describeError, failJob, type LeaseRef } from '../queue/complete.ts';
+import { completeJob, describeError, failJob, releaseJob, type LeaseRef } from '../queue/complete.ts';
+import { extendLeases, leaseKey, recoverExpiredLeases } from '../queue/lease.ts';
 import type { Job } from '../queue/types.ts';
+import { LeaseDeadlineError, LeaseLostError, WorkerShutdownError } from './abort-reasons.ts';
 import type { HandlerMap } from './handler.ts';
 
 export interface WorkerOptions {
+  /** Claims, completions and handler queries. */
   pool: pg.Pool;
+  /**
+   * Heartbeats and lease recovery. A separate connection keeps renewals from
+   * queueing behind a burst of handler queries in `pool`, where a long wait
+   * could cost a job its lease even though the worker is healthy. Defaults
+   * to `pool`.
+   */
+  controlPool?: pg.Pool;
   handlers: HandlerMap;
   /** Defaults to host:pid:random, unique per worker instance. */
   workerId?: string;
@@ -17,20 +27,69 @@ export interface WorkerOptions {
   concurrency?: number;
   /** Lease length on the database clock. Default 30 s. */
   leaseMs?: number;
+  /** How often leases are renewed. Default 10 s. */
+  heartbeatIntervalMs?: number;
+  /**
+   * Local deadline = (moment the last successful claim/heartbeat was sent) +
+   * leaseMs - this margin. Covers the time a handler needs to notice the
+   * abort, and drift between the local and database clocks.
+   * Default: 10% of the lease, at most 2 s.
+   */
+  leaseSafetyMarginMs?: number;
+  /** How often expired leases are looked for. Default 5 s. */
+  recoveryIntervalMs?: number;
   /** Wait between claim attempts when the queue is empty. Default 250 ms. */
   pollIntervalMs?: number;
   /** Retry delays after a failed attempt. Default 1 s doubling to 5 min. */
   backoff?: BackoffPolicy;
+  /** How long shutdown waits for running jobs before aborting them. Default 25 s. */
+  shutdownTimeoutMs?: number;
+  /** After aborting, how long to wait for handlers to stop. Default 2 s. */
+  abortGraceMs?: number;
   logger?: Logger;
 }
 
+/** What a claim's lease is doing, as far as this worker knows. */
+type LeaseState =
+  | 'held' // renewed in time; keep heartbeating
+  | 'lost' // a heartbeat proved another claim owns the job
+  | 'expired'; // the local deadline passed without a renewal
+
 interface ActiveJob {
+  key: string;
   job: Job;
+  ref: LeaseRef;
+  log: Logger;
   controller: AbortController;
+  /** 'running' while the handler runs, 'finalizing' while its result is written. */
+  phase: 'running' | 'finalizing';
+  lease: LeaseState;
+  /** performance.now() just before the last successful claim/heartbeat was sent. */
+  renewedSentAt: number;
+  /** performance.now() value at which the handler must be aborted. */
+  deadline: number;
+  deadlineTimer: NodeJS.Timeout | undefined;
+  /** Shutdown already released the job while its handler ignored the abort. */
+  abandoned: boolean;
   done: Promise<void>;
 }
 
+export interface WorkerStats {
+  claimed: number;
+  completed: number;
+  failed: number;
+  dead: number;
+  released: number;
+  leasesLost: number;
+  deadlinesMissed: number;
+  recovered: number;
+}
+
 type Persisted<T> = { ok: true; value: T } | { ok: false };
+
+const RECOVERY_BATCH = 100;
+/** Heartbeats are not awaited by the timer; this bounds how many overlap. */
+const MAX_HEARTBEATS_IN_FLIGHT = 2;
 
 export function defaultWorkerId(): string {
   return `${os.hostname()}:${process.pid}:${randomBytes(3).toString('hex')}`;
@@ -38,54 +97,155 @@ export function defaultWorkerId(): string {
 
 export class Worker {
   readonly id: string;
+  readonly stats: WorkerStats = {
+    claimed: 0,
+    completed: 0,
+    failed: 0,
+    dead: 0,
+    released: 0,
+    leasesLost: 0,
+    deadlinesMissed: 0,
+    recovered: 0,
+  };
+
   private readonly pool: pg.Pool;
+  private readonly controlPool: pg.Pool;
   private readonly handlers: HandlerMap;
   private readonly concurrency: number;
   private readonly leaseMs: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly safetyMarginMs: number;
+  private readonly recoveryIntervalMs: number;
   private readonly pollIntervalMs: number;
   private readonly backoff: BackoffPolicy;
+  private readonly shutdownTimeoutMs: number;
+  private readonly abortGraceMs: number;
   private readonly logger: Logger;
 
   /** Keyed by "id:lease_version": one entry per claim, not per job. */
   private readonly active = new Map<string, ActiveJob>();
   private running = false;
-  private loopDone: Promise<void> | null = null;
+  private claimLoopDone: Promise<void> | null = null;
+  private claimLoopFinished = false;
   private wakeLoop: (() => void) | null = null;
+  private heartbeatTimer: NodeJS.Timeout | undefined;
+  private heartbeatsInFlight = 0;
+  private recoveryTimer: NodeJS.Timeout | undefined;
+  private recoveryEnabled = false;
+  private shutdownPromise: Promise<void> | null = null;
 
   constructor(opts: WorkerOptions) {
     this.id = opts.workerId ?? defaultWorkerId();
     this.pool = opts.pool;
+    this.controlPool = opts.controlPool ?? opts.pool;
     this.handlers = opts.handlers;
     this.concurrency = opts.concurrency ?? 10;
     this.leaseMs = opts.leaseMs ?? 30_000;
+    this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 10_000;
+    this.safetyMarginMs = opts.leaseSafetyMarginMs ?? Math.min(2_000, Math.round(this.leaseMs / 10));
+    this.recoveryIntervalMs = opts.recoveryIntervalMs ?? 5_000;
     this.pollIntervalMs = opts.pollIntervalMs ?? 250;
     this.backoff = opts.backoff ?? DEFAULT_BACKOFF;
+    this.shutdownTimeoutMs = opts.shutdownTimeoutMs ?? 25_000;
+    this.abortGraceMs = opts.abortGraceMs ?? 2_000;
     this.logger = (opts.logger ?? createLogger()).child({ worker: this.id });
+
     if (!Number.isInteger(this.concurrency) || this.concurrency < 1) {
       throw new RangeError('concurrency must be a positive integer');
     }
+    // Two heartbeats must fit inside the usable part of the lease, so one
+    // slow or failed heartbeat does not cost the job its lease: the next
+    // one still arrives before the local deadline.
+    const usable = this.leaseMs - this.safetyMarginMs;
+    if (!(this.safetyMarginMs >= 0 && usable > 0 && this.heartbeatIntervalMs * 2 < usable)) {
+      throw new RangeError(
+        `heartbeatIntervalMs (${this.heartbeatIntervalMs}) must be less than half of ` +
+          `leaseMs (${this.leaseMs}) minus leaseSafetyMarginMs (${this.safetyMarginMs})`,
+      );
+    }
   }
 
-  /** Number of jobs currently held by this worker. */
+  /** Number of claims currently held by this worker. */
   get activeCount(): number {
     return this.active.size;
   }
 
   start(): void {
-    if (this.loopDone) throw new Error('worker already started');
+    if (this.claimLoopDone) throw new Error('worker already started');
     this.running = true;
-    this.loopDone = this.claimLoop();
-    this.logger.info('worker started', { concurrency: this.concurrency, lease_ms: this.leaseMs });
+    this.claimLoopDone = this.claimLoop().finally(() => {
+      this.claimLoopFinished = true;
+    });
+    this.scheduleHeartbeat();
+    this.recoveryEnabled = true;
+    this.scheduleRecovery(0);
+    this.logger.info('worker started', {
+      concurrency: this.concurrency,
+      lease_ms: this.leaseMs,
+      heartbeat_ms: this.heartbeatIntervalMs,
+      recovery_ms: this.recoveryIntervalMs,
+    });
   }
 
-  /** Stops claiming new jobs and waits for the running ones to finish. */
-  async stop(): Promise<void> {
+  /** Same as shutdown() with the configured timeout. */
+  stop(): Promise<void> {
+    return this.shutdown();
+  }
+
+  /**
+   * Graceful shutdown: stop claiming and recovering, let running jobs finish
+   * for up to `timeoutMs`, then abort what is left and hand it back to the
+   * queue. Safe to call more than once; every call returns the same promise.
+   */
+  shutdown(timeoutMs: number = this.shutdownTimeoutMs): Promise<void> {
+    this.shutdownPromise ??= this.doShutdown(timeoutMs);
+    return this.shutdownPromise;
+  }
+
+  private async doShutdown(timeoutMs: number): Promise<void> {
+    this.logger.info('worker shutting down', { active: this.active.size, timeout_ms: timeoutMs });
+    // 1. Stop taking work. Heartbeats keep running so the jobs we still hold
+    //    keep their leases while they finish.
     this.running = false;
     this.wake();
-    await this.loopDone;
-    await Promise.all([...this.active.values()].map((a) => a.done));
-    this.logger.info('worker stopped');
+    this.recoveryEnabled = false;
+    clearTimeout(this.recoveryTimer);
+
+    // 2. Wait for running jobs (and any claim already in flight, whose jobs
+    //    will be started and must finish too).
+    const finished = await this.waitUntil(() => this.claimLoopFinished && this.active.size === 0, timeoutMs);
+
+    if (!finished) {
+      // 3. Out of time: abort the handlers. They hand their jobs back via
+      //    releaseJob() in execute(), which refunds the attempt.
+      const running = [...this.active.values()].filter((e) => e.phase === 'running');
+      this.logger.warn('shutdown timeout reached; aborting running jobs', { count: running.length });
+      for (const e of running) e.controller.abort(new WorkerShutdownError());
+
+      // 4. Handlers that ignore the signal: release their jobs ourselves so
+      //    they do not wait for lease expiry. The handler may still be
+      //    running, which at-least-once delivery allows; the process is
+      //    about to exit anyway.
+      const settled = await this.waitUntil(() => this.active.size === 0, this.abortGraceMs);
+      if (!settled) {
+        const stuck = [...this.active.values()].filter((e) => e.phase === 'running' && !e.abandoned);
+        for (const e of stuck) {
+          e.abandoned = true;
+          clearTimeout(e.deadlineTimer);
+          const res = await this.persist(() => releaseJob(this.pool, e.ref), e.log, 'release');
+          if (res.ok && res.value) this.stats.released++;
+          e.log.warn('handler ignored abort; job released anyway', { released: res.ok && res.value });
+        }
+      }
+    }
+
+    clearTimeout(this.heartbeatTimer);
+    this.heartbeatTimer = undefined;
+    for (const e of this.active.values()) clearTimeout(e.deadlineTimer);
+    this.logger.info('worker stopped', { ...this.stats });
   }
+
+  // ---------------------------------------------------------------- claiming
 
   private wake(): void {
     const w = this.wakeLoop;
@@ -107,6 +267,15 @@ export class Worker {
     });
   }
 
+  private async waitUntil(condition: () => boolean, timeoutMs: number): Promise<boolean> {
+    const end = performance.now() + timeoutMs;
+    while (!condition()) {
+      if (performance.now() >= end) return false;
+      await new Promise((r) => setTimeout(r, Math.min(20, Math.max(1, end - performance.now()))));
+    }
+    return true;
+  }
+
   private async claimLoop(): Promise<void> {
     let errorDelayMs = 0;
     while (this.running) {
@@ -118,6 +287,10 @@ export class Worker {
         continue;
       }
       let jobs: Job[];
+      // Read the clock BEFORE sending the claim. The database starts the
+      // lease at its now(), which is no earlier than this moment, so a
+      // deadline measured from here can only be early, never late.
+      const sentAt = performance.now();
       try {
         // One job per claim for now. The claim is already committed when
         // claimJobs returns, so the handler never runs inside a transaction.
@@ -130,7 +303,9 @@ export class Worker {
         await this.pause(errorDelayMs);
         continue;
       }
-      for (const job of jobs) this.startJob(job);
+      // Jobs claimed by a request that was in flight when shutdown began are
+      // started anyway: they are ours now, and shutdown waits for them.
+      for (const job of jobs) this.startJob(job, sentAt);
       if (jobs.length === 0) {
         // Jitter keeps many idle workers from polling in lockstep.
         await this.pause(this.pollIntervalMs * (0.5 + Math.random()));
@@ -138,27 +313,159 @@ export class Worker {
     }
   }
 
-  private startJob(job: Job): void {
-    const key = `${job.id}:${job.lease_version}`;
-    const controller = new AbortController();
-    const done = this.execute(job, controller.signal)
+  private startJob(job: Job, claimSentAt: number): void {
+    this.stats.claimed++;
+    const key = leaseKey(job.id, job.lease_version);
+    const entry: ActiveJob = {
+      key,
+      job,
+      ref: { id: job.id, leaseVersion: job.lease_version },
+      log: this.logger.child({ job_id: job.id, type: job.type, attempt: job.attempts, lease_version: job.lease_version }),
+      controller: new AbortController(),
+      phase: 'running',
+      lease: 'held',
+      renewedSentAt: Number.NEGATIVE_INFINITY,
+      deadline: 0,
+      deadlineTimer: undefined,
+      abandoned: false,
+      done: Promise.resolve(),
+    };
+    this.renewLease(entry, claimSentAt);
+    this.active.set(key, entry);
+    entry.done = this.execute(entry)
       .catch((err: unknown) => {
-        this.logger.error('job execution crashed', { job_id: job.id, err: serializeError(err) });
+        entry.log.error('job execution crashed', { err: serializeError(err) });
       })
       .finally(() => {
+        clearTimeout(entry.deadlineTimer);
         this.active.delete(key);
         this.wake();
       });
-    this.active.set(key, { job, controller, done });
   }
 
-  private async execute(job: Job, signal: AbortSignal): Promise<void> {
-    const log = this.logger.child({
-      job_id: job.id,
-      type: job.type,
-      attempt: job.attempts,
-      lease_version: job.lease_version,
-    });
+  // ----------------------------------------------------- leases and deadline
+
+  /**
+   * Records a successful renewal whose request was sent at `sentAt`, and
+   * (re)arms the local deadline. Results can arrive out of order when
+   * heartbeats overlap, so an older one never moves the deadline back.
+   */
+  private renewLease(entry: ActiveJob, sentAt: number): void {
+    if (entry.lease !== 'held' || sentAt <= entry.renewedSentAt) return;
+    entry.renewedSentAt = sentAt;
+    entry.deadline = sentAt + this.leaseMs - this.safetyMarginMs;
+    clearTimeout(entry.deadlineTimer);
+    // Node timers run on the monotonic clock, as does performance.now(), so
+    // wall-clock jumps (NTP, DST, a user changing the time) cannot move it.
+    entry.deadlineTimer = setTimeout(() => this.onDeadline(entry), Math.max(0, entry.deadline - performance.now()));
+  }
+
+  private onDeadline(entry: ActiveJob): void {
+    if (entry.lease !== 'held' || entry.abandoned) return;
+    const now = performance.now();
+    if (now < entry.deadline) {
+      // A renewal moved the deadline after this timer was set.
+      entry.deadlineTimer = setTimeout(() => this.onDeadline(entry), entry.deadline - now);
+      return;
+    }
+    entry.lease = 'expired';
+    this.stats.deadlinesMissed++;
+    const msSince = Math.round(now - entry.renewedSentAt);
+    if (entry.phase === 'running') {
+      entry.log.warn('lease deadline passed; aborting handler', { ms_since_renewal_sent: msSince });
+      entry.controller.abort(new LeaseDeadlineError(entry.job.id, msSince));
+    } else {
+      // The handler already finished; its result is being written, and that
+      // write is fenced, so there is nothing to abort.
+      entry.log.warn('lease deadline passed while saving the result', { ms_since_renewal_sent: msSince });
+    }
+  }
+
+  private scheduleHeartbeat(): void {
+    // Fixed cadence, not "interval after the previous one finished": a
+    // heartbeat stuck on a dead connection must not delay the next one.
+    this.heartbeatTimer = setTimeout(() => {
+      this.scheduleHeartbeat();
+      if (this.heartbeatsInFlight >= MAX_HEARTBEATS_IN_FLIGHT) {
+        this.logger.warn('heartbeat skipped: previous heartbeats still in flight', { in_flight: this.heartbeatsInFlight });
+        return;
+      }
+      void this.heartbeat();
+    }, this.heartbeatIntervalMs);
+  }
+
+  /** Renews every lease still held; aborts handlers whose lease is gone. */
+  private async heartbeat(): Promise<void> {
+    const entries = [...this.active.values()].filter((e) => e.lease === 'held' && !e.abandoned);
+    if (entries.length === 0) return;
+    this.heartbeatsInFlight++;
+    const sentAt = performance.now();
+    let renewed: Set<string>;
+    try {
+      renewed = await extendLeases(this.controlPool, entries.map((e) => e.ref), this.leaseMs);
+    } catch (err) {
+      // Deadlines are untouched, so if this keeps failing each handler is
+      // aborted when its own deadline passes.
+      this.logger.warn('heartbeat failed', { err: serializeError(err), jobs: entries.length });
+      return;
+    } finally {
+      this.heartbeatsInFlight--;
+    }
+    for (const e of entries) {
+      if (renewed.has(e.key)) {
+        this.renewLease(e, sentAt);
+      } else if (e.lease === 'held' && e.phase === 'running') {
+        // Recovered or re-claimed elsewhere. Stop now: any further work is
+        // wasted, and the job's next owner may already be running it.
+        e.lease = 'lost';
+        clearTimeout(e.deadlineTimer);
+        this.stats.leasesLost++;
+        e.log.warn('lease lost', { action: 'heartbeat' });
+        e.controller.abort(new LeaseLostError(e.job.id));
+      }
+      // A 'finalizing' job that was not renewed most likely just completed
+      // (its row is DONE now). Its fenced write reports the outcome.
+    }
+  }
+
+  // ---------------------------------------------------------------- recovery
+
+  private scheduleRecovery(delayMs: number): void {
+    if (!this.recoveryEnabled) return;
+    this.recoveryTimer = setTimeout(async () => {
+      try {
+        await this.recoverOnce();
+      } catch (err) {
+        this.logger.warn('lease recovery failed', { err: serializeError(err) });
+      }
+      // Jitter so many workers do not all scan at the same instant.
+      this.scheduleRecovery(this.recoveryIntervalMs * (0.8 + 0.4 * Math.random()));
+    }, delayMs);
+  }
+
+  /** Recovers every expired lease, in batches. Returns how many. */
+  async recoverOnce(): Promise<number> {
+    let total = 0;
+    for (;;) {
+      const recovered = await recoverExpiredLeases(this.controlPool, RECOVERY_BATCH);
+      for (const r of recovered) {
+        this.logger.warn('lease recovered', {
+          job_id: r.id,
+          previous_owner: r.previousOwner,
+          lease_version: r.leaseVersion,
+          new_status: r.status,
+        });
+      }
+      total += recovered.length;
+      this.stats.recovered += recovered.length;
+      if (recovered.length < RECOVERY_BATCH || !this.recoveryEnabled) return total;
+    }
+  }
+
+  // --------------------------------------------------------------- execution
+
+  private async execute(entry: ActiveJob): Promise<void> {
+    const { job, log, controller } = entry;
     const startedAt = performance.now();
 
     // Object.hasOwn: a job type such as "constructor" or "__proto__" must not
@@ -178,7 +485,7 @@ export class Worker {
           payload: job.payload,
           attempt: job.attempts,
           maxAttempts: job.max_attempts,
-          signal,
+          signal: controller.signal,
           db: this.pool,
           logger: log,
         });
@@ -187,33 +494,76 @@ export class Worker {
         error = err;
       }
     }
-
-    const ref: LeaseRef = { id: job.id, leaseVersion: job.lease_version };
+    entry.phase = 'finalizing';
     const ms = Math.round(performance.now() - startedAt);
+
+    if (entry.abandoned) return; // shutdown released it already
+    if (entry.lease === 'lost') {
+      // A heartbeat proved someone else owns the job: any write would be
+      // fenced out anyway, so do not even try.
+      log.info('handler settled after its lease was lost; result discarded', { ms, succeeded });
+      return;
+    }
+
+    // From here on every write is fenced on lease_version. That includes the
+    // 'expired' case (deadline passed while the database was unreachable):
+    // if the lease is in fact still ours the write lands; if the job was
+    // recovered meanwhile it changes nothing and we log "lease lost".
+    const ref = entry.ref;
+    const reason: unknown = controller.signal.aborted ? controller.signal.reason : undefined;
+
     if (succeeded) {
       const res = await this.persist(() => completeJob(this.pool, ref), log, 'complete');
       if (!res.ok) return;
-      if (res.value) log.debug('job done', { ms });
-      else log.warn('lease lost', { action: 'complete', ms });
-    } else {
-      const message = describeError(error);
-      // job.attempts already counts this execution (the claim incremented
-      // it), so it is the number of the attempt that just failed. failJob
-      // ignores the delay when no attempts remain and the job goes DEAD.
-      const retryDelayMs = computeBackoffMs(job.attempts, this.backoff);
-      const res = await this.persist(() => failJob(this.pool, ref, message, retryDelayMs), log, 'fail');
+      if (res.value) {
+        this.stats.completed++;
+        log.debug('job done', { ms });
+      } else {
+        this.stats.leasesLost++;
+        log.warn('lease lost', { action: 'complete', ms });
+      }
+      return;
+    }
+
+    if (reason instanceof WorkerShutdownError) {
+      const res = await this.persist(() => releaseJob(this.pool, ref), log, 'release');
       if (!res.ok) return;
-      if (res.value === null) log.warn('lease lost', { action: 'fail', ms, error: message });
-      else if (res.value === 'DEAD') log.warn('job dead', { ms, error: message, attempts: job.attempts });
-      else log.info('job failed; will retry', { ms, error: message, retry_in_ms: retryDelayMs });
+      if (res.value) {
+        this.stats.released++;
+        log.info('job released for another worker (shutdown)', { ms });
+      } else {
+        this.stats.leasesLost++;
+        log.warn('lease lost', { action: 'release', ms });
+      }
+      return;
+    }
+
+    // Prefer the abort reason: "LeaseDeadlineError: ..." says more than the
+    // generic AbortError the handler rethrew.
+    const message = describeError(reason ?? error);
+    // job.attempts already counts this execution (the claim incremented
+    // it), so it is the number of the attempt that just failed. failJob
+    // ignores the delay when no attempts remain and the job goes DEAD.
+    const retryDelayMs = computeBackoffMs(job.attempts, this.backoff);
+    const res = await this.persist(() => failJob(this.pool, ref, message, retryDelayMs), log, 'fail');
+    if (!res.ok) return;
+    if (res.value === null) {
+      this.stats.leasesLost++;
+      log.warn('lease lost', { action: 'fail', ms, error: message });
+    } else if (res.value === 'DEAD') {
+      this.stats.dead++;
+      log.warn('job dead', { ms, error: message, attempts: job.attempts });
+    } else {
+      this.stats.failed++;
+      log.info('job failed; will retry', { ms, error: message, retry_in_ms: retryDelayMs });
     }
   }
 
   /**
-   * Retries a completion write that failed with a database error. Lease loss
-   * is not an error (the write just matches no row), so it is never retried.
-   * If every try fails the job stays RUNNING with our lease; once that expires
-   * the job will be recovered and run again, which at-least-once allows.
+   * Retries a result write that failed with a database error. Lease loss is
+   * not an error (the write just matches no row), so it is never retried.
+   * If every try fails the job stays RUNNING with our lease; once that
+   * expires, recovery hands it to another worker, which at-least-once allows.
    */
   private async persist<T>(write: () => Promise<T>, log: Logger, action: string): Promise<Persisted<T>> {
     const delays = [200, 400, 800];

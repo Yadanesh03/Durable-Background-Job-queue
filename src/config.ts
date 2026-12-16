@@ -37,13 +37,20 @@ const workerEnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default(DEFAULT_DATABASE_URL),
   WORKER_ID: z.string().min(1).max(200).optional(),
   WORKER_CONCURRENCY: intFromEnv(10, 1, 1000),
-  // 4 connections per worker: 16 workers use 64 of PostgreSQL's 100.
-  // Handlers and completions share the pool and simply queue for it.
-  WORKER_POOL_MAX: intFromEnv(4, 1, 50),
+  // Job connections per worker (claims, completions, handlers), plus one
+  // dedicated control connection for heartbeats and recovery: 3 + 1 = 4,
+  // so 16 workers use 64 of PostgreSQL's 100.
+  WORKER_POOL_MAX: intFromEnv(3, 1, 50),
   LEASE_MS: intFromEnv(30_000, 500, 3_600_000),
+  HEARTBEAT_INTERVAL_MS: intFromEnv(10_000, 50, 3_600_000),
+  RECOVERY_INTERVAL_MS: intFromEnv(5_000, 50, 3_600_000),
   POLL_INTERVAL_MS: intFromEnv(250, 10, 60_000),
   RETRY_BASE_MS: intFromEnv(1_000, 0, 3_600_000),
   RETRY_MAX_MS: intFromEnv(300_000, 0, 86_400_000),
+  SHUTDOWN_TIMEOUT_MS: intFromEnv(25_000, 0, 3_600_000),
+  // A query that gets no answer for this long fails, and its connection is
+  // discarded, so a silently dropped network cannot hang the worker.
+  WORKER_QUERY_TIMEOUT_MS: intFromEnv(10_000, 100, 600_000),
 });
 
 export interface WorkerConfig {
@@ -52,8 +59,12 @@ export interface WorkerConfig {
   concurrency: number;
   poolMax: number;
   leaseMs: number;
+  heartbeatIntervalMs: number;
+  recoveryIntervalMs: number;
   pollIntervalMs: number;
   backoff: { baseMs: number; maxMs: number };
+  shutdownTimeoutMs: number;
+  queryTimeoutMs: number;
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -64,7 +75,11 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     concurrency: e.WORKER_CONCURRENCY,
     poolMax: e.WORKER_POOL_MAX,
     leaseMs: e.LEASE_MS,
+    heartbeatIntervalMs: e.HEARTBEAT_INTERVAL_MS,
+    recoveryIntervalMs: e.RECOVERY_INTERVAL_MS,
     pollIntervalMs: e.POLL_INTERVAL_MS,
     backoff: { baseMs: e.RETRY_BASE_MS, maxMs: e.RETRY_MAX_MS },
+    shutdownTimeoutMs: e.SHUTDOWN_TIMEOUT_MS,
+    queryTimeoutMs: e.WORKER_QUERY_TIMEOUT_MS,
   };
 }

@@ -53,6 +53,31 @@ export function describeError(err: unknown): string {
 }
 
 /**
+ * Hands a job back to the queue without counting the attempt: used when a
+ * worker shuts down and has to abort a job that was not finished in time.
+ * The interruption is the worker's doing, not the job's, so the attempt the
+ * claim counted is refunded; otherwise a job could go DEAD just because it
+ * happened to be running during a few deploys. run_at and sort_at are kept,
+ * so the job is due at once and near the front of the queue.
+ *
+ * Fenced like complete and fail. Returns false if the lease was lost.
+ */
+export async function releaseJob(db: Queryable, ref: LeaseRef): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE jobs
+     SET status = 'READY',
+         attempts = attempts - 1,
+         locked_by = NULL,
+         lease_expires_at = NULL
+     WHERE id = $1
+       AND status = 'RUNNING'
+       AND lease_version = $2`,
+    [ref.id, ref.leaseVersion],
+  );
+  return rowCount === 1;
+}
+
+/**
  * Records a failed attempt. Returns the new status, or null if the lease was
  * lost.
  *
