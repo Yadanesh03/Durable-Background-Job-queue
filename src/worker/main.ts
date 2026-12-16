@@ -28,6 +28,7 @@ const worker = new Worker({
   concurrency: config.concurrency,
   leaseMs: config.leaseMs,
   pollIntervalMs: config.pollIntervalMs,
+  backoff: config.backoff,
   logger,
 });
 worker.start();

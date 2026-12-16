@@ -53,27 +53,47 @@ export function describeError(err: unknown): string {
 }
 
 /**
- * Records a failed attempt. The job goes back to READY if it has attempts
- * left (attempts was already incremented by the claim), otherwise to DEAD.
- * Returns the new status, or null if the lease was lost.
+ * Records a failed attempt. Returns the new status, or null if the lease was
+ * lost.
  *
- * The retry is due immediately; backoff is added in the next phase.
+ * - Attempts left (attempts < max_attempts): back to READY, due
+ *   `retryDelayMs` from now on the database clock (see backoff.ts). sort_at
+ *   is recalculated from the new run_at, so a retry queues behind work that
+ *   was already waiting, keeping its priority head start.
+ * - No attempts left: DEAD, with finished_at set. run_at and sort_at are left
+ *   as they were; a DEAD job is never scheduled.
+ *
+ * attempts itself is not changed here: the claim already counted this
+ * attempt. That is also why a worker that crashes mid-job still uses up an
+ * attempt, which is what eventually stops a job that crashes its worker
+ * every time.
  */
-export async function failJob(db: Queryable, ref: LeaseRef, error: string): Promise<FailOutcome | null> {
+export async function failJob(
+  db: Queryable,
+  ref: LeaseRef,
+  error: string,
+  retryDelayMs: number,
+): Promise<FailOutcome | null> {
+  if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0) {
+    throw new RangeError(`retryDelayMs must be a finite number >= 0, got ${retryDelayMs}`);
+  }
   const { rows } = await db.query<{ status: FailOutcome }>(
-    `UPDATE jobs
-     SET status = CASE WHEN attempts >= max_attempts THEN 'DEAD' ELSE 'READY' END,
-         finished_at = CASE WHEN attempts >= max_attempts THEN now() END,
-         run_at = now(),
-         sort_at = now() - make_interval(mins => priority),
-         last_error = $3,
-         locked_by = NULL,
+    `UPDATE jobs AS j
+     SET status      = CASE WHEN j.attempts >= j.max_attempts THEN 'DEAD' ELSE 'READY' END,
+         finished_at = CASE WHEN j.attempts >= j.max_attempts THEN now() END,
+         run_at      = CASE WHEN j.attempts >= j.max_attempts THEN j.run_at
+                            ELSE r.next_run_at END,
+         sort_at     = CASE WHEN j.attempts >= j.max_attempts THEN j.sort_at
+                            ELSE r.next_run_at - make_interval(mins => j.priority) END,
+         last_error  = $3,
+         locked_by   = NULL,
          lease_expires_at = NULL
-     WHERE id = $1
-       AND status = 'RUNNING'
-       AND lease_version = $2
-     RETURNING status`,
-    [ref.id, ref.leaseVersion, error],
+     FROM (SELECT now() + $4::double precision * interval '1 millisecond' AS next_run_at) AS r
+     WHERE j.id = $1
+       AND j.status = 'RUNNING'
+       AND j.lease_version = $2
+     RETURNING j.status`,
+    [ref.id, ref.leaseVersion, error, retryDelayMs],
   );
   return rows[0]?.status ?? null;
 }

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import type pg from 'pg';
 import { createLogger, serializeError, type Logger } from '../log.ts';
+import { computeBackoffMs, DEFAULT_BACKOFF, type BackoffPolicy } from '../queue/backoff.ts';
 import { claimJobs } from '../queue/claim.ts';
 import { completeJob, describeError, failJob, type LeaseRef } from '../queue/complete.ts';
 import type { Job } from '../queue/types.ts';
@@ -18,6 +19,8 @@ export interface WorkerOptions {
   leaseMs?: number;
   /** Wait between claim attempts when the queue is empty. Default 250 ms. */
   pollIntervalMs?: number;
+  /** Retry delays after a failed attempt. Default 1 s doubling to 5 min. */
+  backoff?: BackoffPolicy;
   logger?: Logger;
 }
 
@@ -40,6 +43,7 @@ export class Worker {
   private readonly concurrency: number;
   private readonly leaseMs: number;
   private readonly pollIntervalMs: number;
+  private readonly backoff: BackoffPolicy;
   private readonly logger: Logger;
 
   /** Keyed by "id:lease_version": one entry per claim, not per job. */
@@ -55,6 +59,7 @@ export class Worker {
     this.concurrency = opts.concurrency ?? 10;
     this.leaseMs = opts.leaseMs ?? 30_000;
     this.pollIntervalMs = opts.pollIntervalMs ?? 250;
+    this.backoff = opts.backoff ?? DEFAULT_BACKOFF;
     this.logger = (opts.logger ?? createLogger()).child({ worker: this.id });
     if (!Number.isInteger(this.concurrency) || this.concurrency < 1) {
       throw new RangeError('concurrency must be a positive integer');
@@ -192,10 +197,15 @@ export class Worker {
       else log.warn('lease lost', { action: 'complete', ms });
     } else {
       const message = describeError(error);
-      const res = await this.persist(() => failJob(this.pool, ref, message), log, 'fail');
+      // job.attempts already counts this execution (the claim incremented
+      // it), so it is the number of the attempt that just failed. failJob
+      // ignores the delay when no attempts remain and the job goes DEAD.
+      const retryDelayMs = computeBackoffMs(job.attempts, this.backoff);
+      const res = await this.persist(() => failJob(this.pool, ref, message, retryDelayMs), log, 'fail');
       if (!res.ok) return;
       if (res.value === null) log.warn('lease lost', { action: 'fail', ms, error: message });
-      else log.info('job failed', { ms, error: message, next_status: res.value });
+      else if (res.value === 'DEAD') log.warn('job dead', { ms, error: message, attempts: job.attempts });
+      else log.info('job failed; will retry', { ms, error: message, retry_in_ms: retryDelayMs });
     }
   }
 

@@ -63,7 +63,7 @@ describe('completeJob', () => {
 
     // The job is RUNNING again, so only lease_version tells A's claim apart.
     expect(await completeJob(pool, { id: a.id, leaseVersion: a.lease_version })).toBe(false);
-    expect(await failJob(pool, { id: a.id, leaseVersion: a.lease_version }, 'stale')).toBeNull();
+    expect(await failJob(pool, { id: a.id, leaseVersion: a.lease_version }, 'stale', 0)).toBeNull();
     expect(await getJob(pool, a.id)).toEqual(b);
 
     expect(await completeJob(pool, { id: b!.id, leaseVersion: b!.lease_version })).toBe(true);
@@ -75,7 +75,7 @@ describe('completeJob', () => {
 describe('failJob', () => {
   it('returns the job to READY with the error when attempts remain', async () => {
     const job = await enqueueAndClaim(3);
-    expect(await failJob(pool, { id: job.id, leaseVersion: job.lease_version }, 'Error: boom')).toBe('READY');
+    expect(await failJob(pool, { id: job.id, leaseVersion: job.lease_version }, 'Error: boom', 0)).toBe('READY');
     expect(await getJob(pool, job.id)).toMatchObject({
       status: 'READY',
       last_error: 'Error: boom',
@@ -88,7 +88,7 @@ describe('failJob', () => {
 
   it('marks the job DEAD when the last attempt fails', async () => {
     const job = await enqueueAndClaim(1);
-    expect(await failJob(pool, { id: job.id, leaseVersion: job.lease_version }, 'Error: final')).toBe('DEAD');
+    expect(await failJob(pool, { id: job.id, leaseVersion: job.lease_version }, 'Error: final', 0)).toBe('DEAD');
     const row = await getJob(pool, job.id);
     expect(row).toMatchObject({ status: 'DEAD', attempts: 1, last_error: 'Error: final' });
     expect(row.finished_at).toBeInstanceOf(Date);
@@ -96,7 +96,7 @@ describe('failJob', () => {
 
   it('changes nothing when lease_version does not match', async () => {
     const job = await enqueueAndClaim();
-    expect(await failJob(pool, { id: job.id, leaseVersion: 99 }, 'x')).toBeNull();
+    expect(await failJob(pool, { id: job.id, leaseVersion: 99 }, 'x', 0)).toBeNull();
     expect(await getJob(pool, job.id)).toEqual(job);
   });
 });

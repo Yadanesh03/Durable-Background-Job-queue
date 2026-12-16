@@ -42,6 +42,8 @@ const workerEnvSchema = z.object({
   WORKER_POOL_MAX: intFromEnv(4, 1, 50),
   LEASE_MS: intFromEnv(30_000, 500, 3_600_000),
   POLL_INTERVAL_MS: intFromEnv(250, 10, 60_000),
+  RETRY_BASE_MS: intFromEnv(1_000, 0, 3_600_000),
+  RETRY_MAX_MS: intFromEnv(300_000, 0, 86_400_000),
 });
 
 export interface WorkerConfig {
@@ -51,6 +53,7 @@ export interface WorkerConfig {
   poolMax: number;
   leaseMs: number;
   pollIntervalMs: number;
+  backoff: { baseMs: number; maxMs: number };
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -62,5 +65,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     poolMax: e.WORKER_POOL_MAX,
     leaseMs: e.LEASE_MS,
     pollIntervalMs: e.POLL_INTERVAL_MS,
+    backoff: { baseMs: e.RETRY_BASE_MS, maxMs: e.RETRY_MAX_MS },
   };
 }
