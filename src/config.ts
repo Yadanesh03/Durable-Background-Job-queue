@@ -1,0 +1,34 @@
+import { existsSync } from 'node:fs';
+import { z } from 'zod';
+
+// Optional .env file, read without a dependency. Values already present in
+// the real environment take precedence over the file.
+if (existsSync('.env')) process.loadEnvFile('.env');
+
+export const DEFAULT_DATABASE_URL = 'postgres://jobqueue:jobqueue@127.0.0.1:5433/jobqueue';
+
+const intFromEnv = (def: number, min: number, max: number) =>
+  z.coerce.number().int().min(min).max(max).default(def);
+
+const apiEnvSchema = z.object({
+  DATABASE_URL: z.string().min(1).default(DEFAULT_DATABASE_URL),
+  // Loopback by default: there is no login, so the API must not be reachable
+  // from other machines unless someone deliberately changes this.
+  HOST: z.string().min(1).default('127.0.0.1'),
+  PORT: intFromEnv(3000, 0, 65535),
+  // Small pools are what let 16 workers plus the API fit comfortably inside
+  // PostgreSQL's default max_connections of 100.
+  API_POOL_MAX: intFromEnv(5, 1, 50),
+});
+
+export interface ApiConfig {
+  databaseUrl: string;
+  host: string;
+  port: number;
+  poolMax: number;
+}
+
+export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
+  const e = apiEnvSchema.parse(env);
+  return { databaseUrl: e.DATABASE_URL, host: e.HOST, port: e.PORT, poolMax: e.API_POOL_MAX };
+}

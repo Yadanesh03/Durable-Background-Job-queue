@@ -1,0 +1,24 @@
+{
+  // Node 24 runs .ts files directly by stripping types ("type stripping").
+  // That only works for syntax that can be erased, so erasableSyntaxOnly
+  // forbids enums, namespaces and constructor parameter properties, and
+  // imports must name the real ".ts" file. tsc is used only as a type checker.
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src", "test", "scripts", "vitest.config.ts"]
+}
