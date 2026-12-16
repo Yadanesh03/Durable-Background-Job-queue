@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { findUnstorableText, unstorableReason } from '../queue/storable-text.ts';
+import { JOB_STATUSES } from '../queue/types.ts';
 
 const MAX_DELAY_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -35,3 +36,33 @@ export const createJobBody = z
   });
 
 export type CreateJobBody = z.infer<typeof createJobBody>;
+
+const BIGINT_MAX = 9_223_372_036_854_775_807n;
+
+/**
+ * A job id as it appears in a URL or cursor: a positive BIGINT, kept as a
+ * string. Checked here so "abc" is a 400, not a PostgreSQL cast error (500).
+ */
+export const jobId = z
+  .string()
+  .regex(/^[1-9][0-9]{0,18}$/, 'must be a positive integer')
+  // zod runs this refine even when the regex already failed, so it must not
+  // assume digits: BigInt('abc') would throw and turn a 400 into a 500.
+  .refine((s) => !/^[0-9]+$/.test(s) || BigInt(s) <= BIGINT_MAX, 'is out of range');
+
+export const jobIdParams = z.strictObject({ id: jobId });
+
+export const listJobsQuery = z.strictObject({
+  status: z.enum(JOB_STATUSES).optional(),
+  type: z.string().min(1).max(100).optional(),
+  cursor: jobId.optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const createOrderBody = z.strictObject({
+  customer_email: z.email().max(254),
+  item: z.string().min(1).max(200),
+  amount_cents: z.number().int().min(0).max(100_000_000),
+  /** Demo only: throw after the order and job are written, to show the rollback. */
+  simulate_failure: z.boolean().default(false),
+});

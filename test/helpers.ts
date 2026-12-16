@@ -29,13 +29,27 @@ export function captureLogger(): { logger: Logger; entries: LogEntry[] } {
 /** Polls `check` until it returns a truthy value or the timeout passes. */
 export async function waitFor<T>(
   check: () => Promise<T> | T,
-  { timeoutMs = 10_000, intervalMs = 25, what = 'condition' } = {},
+  {
+    timeoutMs = 10_000,
+    intervalMs = 25,
+    what = 'condition',
+    diagnose,
+  }: {
+    timeoutMs?: number;
+    intervalMs?: number;
+    what?: string;
+    /** Called on timeout; its text is added to the error, to show the state that was reached instead. */
+    diagnose?: () => Promise<unknown>;
+  } = {},
 ): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await check();
     if (value) return value as NonNullable<T>;
-    if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    if (Date.now() > deadline) {
+      const detail = diagnose ? `; state: ${JSON.stringify(await diagnose().catch((e: unknown) => String(e)))}` : '';
+      throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}${detail}`);
+    }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
 }

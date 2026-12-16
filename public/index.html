@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>jobqueue</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>jobqueue</h1>
+    <p class="updated" id="updated" aria-live="polite">Connecting…</p>
+  </header>
+
+  <main>
+    <section class="kpis" aria-label="Queue overview">
+      <div class="headline">
+        <div class="tile hero">
+          <p class="tile-label">Throughput, last 10 s</p>
+          <p class="tile-value"><span id="jps-10">–</span> <span class="unit">jobs/s</span></p>
+          <p class="tile-sub" id="jps-60">60 s average: –</p>
+        </div>
+        <div class="tile">
+          <p class="tile-label">Oldest waiting job</p>
+          <p class="tile-value" id="oldest-age">–</p>
+          <p class="tile-sub" id="oldest-detail">&nbsp;</p>
+        </div>
+      </div>
+      <div class="statuses" aria-label="Jobs by status">
+        <div class="tile status-tile" data-status="READY">
+          <p class="tile-label"><span class="dot" aria-hidden="true"></span>Ready</p>
+          <p class="tile-value" id="count-READY">–</p>
+          <p class="tile-sub" id="ready-detail">&nbsp;</p>
+        </div>
+        <div class="tile status-tile" data-status="RUNNING">
+          <p class="tile-label"><span class="dot" aria-hidden="true"></span>Running</p>
+          <p class="tile-value" id="count-RUNNING">–</p>
+        </div>
+        <div class="tile status-tile" data-status="DONE">
+          <p class="tile-label"><span class="dot" aria-hidden="true"></span>Done</p>
+          <p class="tile-value" id="count-DONE">–</p>
+        </div>
+        <div class="tile status-tile" data-status="DEAD">
+          <p class="tile-label"><span class="dot" aria-hidden="true"></span>Dead</p>
+          <p class="tile-value" id="count-DEAD">–</p>
+        </div>
+        <div class="tile status-tile" data-status="CANCELLED">
+          <p class="tile-label"><span class="dot" aria-hidden="true"></span>Cancelled</p>
+          <p class="tile-value" id="count-CANCELLED">–</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="jobs" aria-labelledby="jobs-heading">
+      <div class="jobs-head">
+        <h2 id="jobs-heading">Jobs</h2>
+        <form class="filters" id="filters" role="search">
+          <label>Status
+            <select id="filter-status" name="status">
+              <option value="">All</option>
+              <option value="READY">Ready</option>
+              <option value="RUNNING">Running</option>
+              <option value="DONE">Done</option>
+              <option value="DEAD">Dead</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </label>
+          <label>Type
+            <input id="filter-type" name="type" type="text" placeholder="any" autocomplete="off" spellcheck="false" maxlength="100">
+          </label>
+        </form>
+      </div>
+
+      <p class="message" id="message" role="status" aria-live="polite"></p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" class="num">ID</th>
+              <th scope="col">Type</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">Priority</th>
+              <th scope="col" class="num">Attempts</th>
+              <th scope="col">Run at</th>
+              <th scope="col">Finished</th>
+              <th scope="col">Last error</th>
+              <th scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="job-rows"></tbody>
+        </table>
+        <p class="empty" id="empty" hidden>No jobs match these filters.</p>
+      </div>
+
+      <nav class="pager" aria-label="Pages">
+        <button type="button" id="page-newest" disabled>Newest</button>
+        <button type="button" id="page-older" disabled>Older</button>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>

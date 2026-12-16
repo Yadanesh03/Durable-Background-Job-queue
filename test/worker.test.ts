@@ -47,8 +47,15 @@ async function countByStatus(): Promise<Record<string, number>> {
 describe('Worker', () => {
   it('runs jobs to DONE and the fake email is recorded once per job', async () => {
     await insertJobs(pool, 50, { type: 'send_email', payload: { to: 'a@example.com', subject: 'hi' } });
-    startWorker(demoHandlers, { concurrency: 5 });
-    await waitFor(async () => (await countByStatus()).DONE === 50, { what: '50 jobs DONE' });
+    const { logs } = startWorker(demoHandlers, { concurrency: 5 });
+    await waitFor(async () => (await countByStatus()).DONE === 50, {
+      what: '50 jobs DONE',
+      diagnose: async () => ({
+        counts: await countByStatus(),
+        errors: (await pool.query('SELECT DISTINCT last_error FROM jobs WHERE last_error IS NOT NULL')).rows,
+        worker_logs: logs.filter((e) => e.level !== 'debug').slice(-10),
+      }),
+    });
     const { rows } = await pool.query<{ n: number; distinct_jobs: number }>(
       'SELECT count(*)::int AS n, count(DISTINCT job_id)::int AS distinct_jobs FROM sent_emails',
     );

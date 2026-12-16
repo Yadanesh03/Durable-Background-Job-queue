@@ -1,0 +1,193 @@
+/* Tokens: light and dark are each chosen and checked for contrast, not an
+   automatic inversion. Status colours always sit beside a text label. */
+:root {
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --hairline: #e7e7e7;
+  --border: rgba(11, 11, 11, 0.10);
+  --accent: #257de0;
+  --good: #0aac23;
+  --critical: #dc3c3d;
+  --critical-text: #b42324;
+  --focus: #257de0;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --hairline: #303030;
+    --border: rgba(255, 255, 255, 0.10);
+    --accent: #338ced;
+    --good: #0aac23;
+    --critical: #dc3c3d;
+    --critical-text: #ff8a8a;
+    --focus: #338ced;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1, h2, p { margin: 0; }
+
+.topbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.topbar h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.updated { color: var(--ink-2); font-size: 13px; }
+.updated.stale { color: var(--critical-text); }
+
+main { padding: 24px; max-width: 1400px; margin: 0 auto; display: grid; gap: 24px; }
+
+/* KPI area: the two headline figures, then the five statuses as one strip.
+   Wide screens put both groups in one row; narrower ones stack the groups,
+   so a lone tile never wraps onto a row of its own. */
+.kpis {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+}
+.headline { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; }
+.statuses { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) {
+  .kpis { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .headline { grid-template-columns: minmax(0, 1fr); }
+  .statuses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.tile-label { color: var(--ink-2); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.tile-value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.tile.hero .tile-value { font-size: 48px; }
+.tile-value .unit { font-size: 16px; font-weight: 500; color: var(--ink-2); }
+.tile-sub { color: var(--ink-2); font-size: 12px; min-height: 1.45em; }
+
+/* Status: a dot (or ring) plus the word, never colour alone. */
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink-2);
+}
+[data-status="READY"] .dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ink-2); }
+[data-status="RUNNING"] .dot { background: var(--accent); }
+[data-status="DONE"] .dot { background: var(--good); }
+[data-status="DEAD"] .dot { background: var(--critical); }
+/* CANCELLED keeps the default: a solid secondary-ink dot. */
+
+/* Jobs table */
+.jobs {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+.jobs-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.jobs-head h2 { font-size: 16px; font-weight: 600; }
+.filters { display: flex; gap: 12px; flex-wrap: wrap; }
+.filters label { display: grid; gap: 2px; font-size: 12px; color: var(--ink-2); }
+select, input, button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+input { width: 14em; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--ink-2); }
+button:disabled { color: var(--ink-2); cursor: default; opacity: 0.6; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.message { min-height: 1.45em; font-size: 13px; color: var(--ink-2); }
+.message.error { color: var(--critical-text); }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+td { padding: 6px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; height: 40px; }
+tbody tr:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.num { text-align: right; }
+.status-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+.time { white-space: nowrap; color: var(--ink-2); }
+/* The error column takes whatever width is left and truncates, so a long
+   error never pushes the action buttons out of view (width 100% + max-width 0
+   is the table idiom for "fill the rest, never grow past it"). */
+.error-cell { width: 100%; max-width: 0; min-width: 12em; }
+/* Stable widths, so columns do not jump as statuses and "x s ago" texts change. */
+.status-cell { min-width: 6.5em; }
+td.time { min-width: 8.5em; }
+.error-cell details summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  list-style-position: inside;
+}
+/* Red only while the error still matters: the job is DEAD, or READY and
+   waiting to retry. A DONE job keeps its last error for the record, in grey. */
+.error-cell.current details summary { color: var(--critical-text); }
+.none { color: var(--ink-2); }
+.error-cell details[open] summary { white-space: normal; }
+.error-cell pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--ink);
+}
+.actions { white-space: nowrap; text-align: right; }
+.actions button { padding: 2px 10px; font-size: 13px; }
+.empty { color: var(--ink-2); padding: 16px 10px; }
+
+.pager { display: flex; gap: 8px; justify-content: flex-end; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  main { padding: 12px; }
+  .tile.hero .tile-value { font-size: 36px; }
+}
