@@ -44,6 +44,7 @@ const worker = new Worker({
   handlers: demoHandlers,
   workerId,
   concurrency: config.concurrency,
+  batchSize: config.batchSize,
   leaseMs: config.leaseMs,
   heartbeatIntervalMs: config.heartbeatIntervalMs,
   recoveryIntervalMs: config.recoveryIntervalMs,

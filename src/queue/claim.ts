@@ -44,7 +44,7 @@ export interface ClaimOptions {
  * it; the extra condition costs nothing and keeps the statement correct on its
  * own if the CTE is ever edited.
  */
-const CLAIM_SQL = `
+export const CLAIM_SQL = `
 WITH picked AS MATERIALIZED (
   SELECT id
   FROM jobs

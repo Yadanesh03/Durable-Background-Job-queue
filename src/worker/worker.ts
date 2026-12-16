@@ -25,6 +25,12 @@ export interface WorkerOptions {
   workerId?: string;
   /** Jobs this worker runs at the same time. Default 10. */
   concurrency?: number;
+  /**
+   * Most jobs fetched by one claim query. Larger batches mean fewer round
+   * trips; the worker still never claims more than it has free slots.
+   * Default 10.
+   */
+  batchSize?: number;
   /** Lease length on the database clock. Default 30 s. */
   leaseMs?: number;
   /** How often leases are renewed. Default 10 s. */
@@ -112,6 +118,7 @@ export class Worker {
   private readonly controlPool: pg.Pool;
   private readonly handlers: HandlerMap;
   private readonly concurrency: number;
+  private readonly batchSize: number;
   private readonly leaseMs: number;
   private readonly heartbeatIntervalMs: number;
   private readonly safetyMarginMs: number;
@@ -140,6 +147,7 @@ export class Worker {
     this.controlPool = opts.controlPool ?? opts.pool;
     this.handlers = opts.handlers;
     this.concurrency = opts.concurrency ?? 10;
+    this.batchSize = opts.batchSize ?? 10;
     this.leaseMs = opts.leaseMs ?? 30_000;
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 10_000;
     this.safetyMarginMs = opts.leaseSafetyMarginMs ?? Math.min(2_000, Math.round(this.leaseMs / 10));
@@ -152,6 +160,9 @@ export class Worker {
 
     if (!Number.isInteger(this.concurrency) || this.concurrency < 1) {
       throw new RangeError('concurrency must be a positive integer');
+    }
+    if (!Number.isInteger(this.batchSize) || this.batchSize < 1) {
+      throw new RangeError('batchSize must be a positive integer');
     }
     // Two heartbeats must fit inside the usable part of the lease, so one
     // slow or failed heartbeat does not cost the job its lease: the next
@@ -181,6 +192,7 @@ export class Worker {
     this.scheduleRecovery(0);
     this.logger.info('worker started', {
       concurrency: this.concurrency,
+      batch_size: this.batchSize,
       lease_ms: this.leaseMs,
       heartbeat_ms: this.heartbeatIntervalMs,
       recovery_ms: this.recoveryIntervalMs,
@@ -287,14 +299,21 @@ export class Worker {
         continue;
       }
       let jobs: Job[];
+      // Never claim more than there are free slots: a claimed job's lease
+      // is already running, so a job that had to wait here for a slot would
+      // burn its lease (and block other workers from it) while doing
+      // nothing. `free` is read before the await, and only this loop adds
+      // jobs, so while the claim is in flight free slots can only grow.
+      // Every job returned therefore starts at once.
+      const limit = Math.min(this.batchSize, free);
       // Read the clock BEFORE sending the claim. The database starts the
       // lease at its now(), which is no earlier than this moment, so a
       // deadline measured from here can only be early, never late.
       const sentAt = performance.now();
       try {
-        // One job per claim for now. The claim is already committed when
-        // claimJobs returns, so the handler never runs inside a transaction.
-        jobs = await claimJobs(this.pool, { workerId: this.id, limit: 1, leaseMs: this.leaseMs });
+        // The claim is already committed when claimJobs returns, so the
+        // handler never runs inside a transaction.
+        jobs = await claimJobs(this.pool, { workerId: this.id, limit, leaseMs: this.leaseMs });
         errorDelayMs = 0;
       } catch (err) {
         // Database unreachable or overloaded: back off instead of spinning.
@@ -305,6 +324,7 @@ export class Worker {
       }
       // Jobs claimed by a request that was in flight when shutdown began are
       // started anyway: they are ours now, and shutdown waits for them.
+      if (jobs.length > 0) this.logger.debug('claimed jobs', { count: jobs.length, requested: limit });
       for (const job of jobs) this.startJob(job, sentAt);
       if (jobs.length === 0) {
         // Jitter keeps many idle workers from polling in lockstep.

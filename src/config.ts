@@ -37,6 +37,8 @@ const workerEnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default(DEFAULT_DATABASE_URL),
   WORKER_ID: z.string().min(1).max(200).optional(),
   WORKER_CONCURRENCY: intFromEnv(10, 1, 1000),
+  // Jobs per claim query; never more than the worker's free slots.
+  WORKER_BATCH_SIZE: intFromEnv(10, 1, 1000),
   // Job connections per worker (claims, completions, handlers), plus one
   // dedicated control connection for heartbeats and recovery: 3 + 1 = 4,
   // so 16 workers use 64 of PostgreSQL's 100.
@@ -57,6 +59,7 @@ export interface WorkerConfig {
   databaseUrl: string;
   workerId: string | undefined;
   concurrency: number;
+  batchSize: number;
   poolMax: number;
   leaseMs: number;
   heartbeatIntervalMs: number;
@@ -73,6 +76,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     databaseUrl: e.DATABASE_URL,
     workerId: e.WORKER_ID,
     concurrency: e.WORKER_CONCURRENCY,
+    batchSize: e.WORKER_BATCH_SIZE,
     poolMax: e.WORKER_POOL_MAX,
     leaseMs: e.LEASE_MS,
     heartbeatIntervalMs: e.HEARTBEAT_INTERVAL_MS,
