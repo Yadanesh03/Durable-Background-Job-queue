@@ -28,6 +28,17 @@ export function unstorableReason(s: string): string | null {
 }
 
 /**
+ * Makes any string storable in a TEXT column, keeping it readable: NUL
+ * becomes the six visible characters \u0000 and each lone surrogate becomes U+FFFD.
+ * For text we produce ourselves (error messages), where rejecting is not an
+ * option: the write must succeed. Input from API callers is rejected with
+ * 400 instead (unstorableReason), so their data is never silently altered.
+ */
+export function toStorableText(s: string): string {
+  return s.replaceAll('\u0000', '\\u0000').toWellFormed();
+}
+
+/**
  * Returns the location of a string or object key in a JSON value that
  * PostgreSQL cannot store, or null if there is none. Walks with an explicit
  * stack rather than recursion, so a deeply nested payload cannot overflow

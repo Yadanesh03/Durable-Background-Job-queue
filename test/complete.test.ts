@@ -109,4 +109,82 @@ describe('describeError', () => {
     expect(long).toHaveLength(MAX_ERROR_LENGTH);
     expect(long.endsWith('…')).toBe(true);
   });
+
+  /** Things handlers can throw that broke the old String()/template-literal version. */
+  function nastyThrowables(): [string, unknown][] {
+    const getterThrows = new Error('x');
+    Object.defineProperty(getterThrows, 'message', { get() { throw new Error('getter'); } });
+    const symbolParts = new Error('x');
+    Object.defineProperty(symbolParts, 'name', { value: Symbol('name') });
+    Object.defineProperty(symbolParts, 'message', { value: Symbol('message') });
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const toStringThrows = { toString() { throw new Error('nope'); }, toJSON() { throw new Error('nope'); } };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nullProtoWithFields = Object.assign(Object.create(null) as object, { code: 'E\u0000X' });
+    return [
+      ['NUL in the message', new Error('bad\u0000byte')],
+      ['lone surrogate in the message', new Error('half \ud800 a pair')],
+      ['NUL in a thrown string', 'oops\u0000'],
+      ['Object.create(null)', Object.create(null)],
+      ['Object.create(null) with fields', nullProtoWithFields],
+      ['getter on message throws', getterThrows],
+      ['Symbol name and message', symbolParts],
+      ['cyclic object', cycle],
+      ['toString and toJSON throw', toStringThrows],
+      ['revoked Proxy', proxy],
+      ['BigInt', 10n],
+      ['Symbol', Symbol('s')],
+      ['undefined', undefined],
+      ['null', null],
+      ['function', () => 1],
+    ];
+  }
+
+  it('never throws, and always returns text PostgreSQL can store', async () => {
+    for (const [label, thrown] of nastyThrowables()) {
+      let text = '';
+      expect(() => (text = describeError(thrown)), label).not.toThrow();
+      expect(typeof text, label).toBe('string');
+      expect(text.length, label).toBeGreaterThan(0);
+      expect(text.length, label).toBeLessThanOrEqual(MAX_ERROR_LENGTH);
+      expect(text.includes('\u0000'), label).toBe(false);
+      expect(text.isWellFormed(), label).toBe(true);
+      // The real test: PostgreSQL takes it and gives the same text back.
+      const { rows } = await pool.query<{ t: string }>('SELECT $1::text AS t', [text]);
+      expect(rows[0]!.t, label).toBe(text);
+    }
+  });
+
+  it('keeps the bad characters visible instead of dropping them', () => {
+    expect(describeError(new Error('bad\u0000byte'))).toBe('Error: bad\\u0000byte');
+    expect(describeError(new Error('half \ud800 a pair'))).toBe('Error: half � a pair');
+    expect(describeError(Object.create(null))).toBe('Error: non-Error thrown: {}');
+    expect(describeError({ code: 42 })).toBe('Error: non-Error thrown: {"code":42}');
+    expect(describeError(new Error(''))).toBe('Error');
+  });
+
+  it('truncating never splits a surrogate pair into an unstorable half', () => {
+    // "Error: " is 7 chars; put an emoji (2 UTF-16 units) across the cut.
+    const message = 'x'.repeat(MAX_ERROR_LENGTH - 1 - 7 - 1) + '\u{1F600}' + 'y'.repeat(100);
+    const text = describeError(new Error(message));
+    expect(text.isWellFormed()).toBe(true);
+    expect(text.length).toBe(MAX_ERROR_LENGTH);
+    // Escapes count toward the limit too: 2000 NULs become 6x as many characters.
+    const escaped = describeError(new Error('\u0000'.repeat(2000)));
+    expect(escaped.length).toBe(MAX_ERROR_LENGTH);
+    expect(escaped.includes('\u0000')).toBe(false);
+  });
+});
+
+describe('failJob with unstorable error text', () => {
+  it('stores it cleaned instead of failing the write (which would leave the job RUNNING)', async () => {
+    const job = await enqueueAndClaim();
+    const outcome = await failJob(pool, { id: job.id, leaseVersion: job.lease_version }, 'a\u0000b \udc00', 0);
+    expect(outcome).toBe('READY');
+    const row = await getJob(pool, job.id);
+    expect(row.status).toBe('READY');
+    expect(row.last_error).toBe('a\\u0000b �');
+  });
 });

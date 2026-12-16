@@ -191,3 +191,4 @@ td.time { min-width: 8.5em; }
   main { padding: 12px; }
   .tile.hero .tile-value { font-size: 36px; }
 }
+input[aria-invalid="true"] { border-color: var(--critical); }

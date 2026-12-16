@@ -85,6 +85,20 @@ describe('GET /jobs', () => {
     expect((await get('/jobs?status=READY&type=alpha')).body.jobs).toHaveLength(1);
   });
 
+  it('type filters PostgreSQL cannot store are a 400, not a 500', async () => {
+    await insertJobs(pool, 1, { type: 'alpha' });
+    // %00 is NUL; %ED%A0%80 is a UTF-16 surrogate encoded as (invalid) UTF-8.
+    for (const q of ['type=%00', 'type=alpha%00', 'type=%ED%A0%80', 'type=a%20b', 'type=']) {
+      const res = await get(`/jobs?${q}`);
+      expect(res.status, q).toBe(400);
+      expect(res.body.error.code, q).toBe('validation_error');
+      expect(res.body.error.details[0].path, q).toBe('type');
+    }
+    // Every valid type character still works.
+    expect((await get('/jobs?type=alpha')).body.jobs).toHaveLength(1);
+    expect((await get('/jobs?type=a.b:c_d-1')).status).toBe(200);
+  });
+
   it('rejects bad filters with 400', async () => {
     for (const q of ['status=bogus', 'status=ready', 'status=READY&status=DONE', 'limit=0', 'limit=201', 'limit=x', 'cursor=abc', 'sort=id']) {
       const res = await get(`/jobs?${q}`);
@@ -174,6 +188,25 @@ describe('POST /demo/orders', () => {
     expect((await pool.query('SELECT 1 FROM orders')).rowCount).toBe(0);
     expect((await pool.query('SELECT 1 FROM jobs')).rowCount).toBe(0);
     // The identity sequences moved on (sequences are not transactional), but nothing was kept.
+  });
+
+  it('text PostgreSQL cannot store is a 400, not a 500, and nothing is saved', async () => {
+    const cases: [string, Record<string, unknown>][] = [
+      ['NUL in item', { ...order, item: 'Tea\u0000pot' }],
+      ['lone surrogate in item', { ...order, item: 'Tea\ud800pot' }],
+      ['NUL in customer_email', { ...order, customer_email: 'ana\u0000@example.com' }],
+    ];
+    for (const [label, body] of cases) {
+      const res = await post('/demo/orders', body);
+      expect(res.status, label).toBe(400);
+      expect(res.body.error.code, label).toBe('validation_error');
+    }
+    expect((await pool.query('SELECT 1 FROM orders')).rowCount).toBe(0);
+    expect((await pool.query('SELECT 1 FROM jobs')).rowCount).toBe(0);
+    // Ordinary non-ASCII text is fine.
+    const ok = await post('/demo/orders', { ...order, item: 'Théière 🫖' });
+    expect(ok.status).toBe(201);
+    expect(ok.body.order.item).toBe('Théière 🫖');
   });
 
   it('validates input', async () => {

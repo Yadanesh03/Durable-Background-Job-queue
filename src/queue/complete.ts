@@ -1,4 +1,5 @@
 import type { Queryable } from '../db/pool.ts';
+import { toStorableText } from './storable-text.ts';
 
 /** Identifies one claim of one job: the id plus the fencing token it was given. */
 export interface LeaseRef {
@@ -47,9 +48,69 @@ export type FailOutcome = 'READY' | 'DEAD';
 /** Longest error text stored in last_error. */
 export const MAX_ERROR_LENGTH = 2000;
 
+/**
+ * Turns anything a handler threw into text for last_error. It must never
+ * throw and must always return text PostgreSQL accepts: it runs on the path
+ * that records a failure, and if that path breaks, the failure is never
+ * recorded. The job then sits RUNNING until its lease expires, and recovery
+ * overwrites the real error with "lease expired".
+ *
+ * Handlers can throw anything: Object.create(null) has no toString (String()
+ * throws), a Proxy or getter can throw on any property read, name and
+ * message need not be strings (a Symbol in a template literal throws), and
+ * messages can contain \u0000 or lone surrogates. Hence every read is
+ * guarded and the result is made storable last.
+ */
 export function describeError(err: unknown): string {
-  const text = err instanceof Error ? `${err.name}: ${err.message}` : `Error: ${String(err)}`;
-  return text.length > MAX_ERROR_LENGTH ? text.slice(0, MAX_ERROR_LENGTH - 1) + '…' : text;
+  let text: string;
+  try {
+    text = describeUnsafe(err);
+  } catch {
+    text = 'Error: (the thrown value could not be described)';
+  }
+  return limitLength(toStorableText(text));
+}
+
+function describeUnsafe(err: unknown): string {
+  if (err instanceof Error) {
+    const name = safeString(err.name) || 'Error';
+    const message = safeString(err.message);
+    return message ? `${name}: ${message}` : name;
+  }
+  if (typeof err === 'string') return `Error: ${err}`;
+  if (typeof err === 'object' && err !== null) {
+    // Plain objects say more as JSON ({"code":42}) than as "[object Object]".
+    // JSON.stringify can throw (cycles, BigInt) or return undefined.
+    try {
+      const json = JSON.stringify(err);
+      if (json !== undefined) return `Error: non-Error thrown: ${json}`;
+    } catch {
+      // fall through
+    }
+  }
+  return `Error: non-Error thrown: ${safeString(err)}`;
+}
+
+/** String(x) without throwing; '' when x cannot be turned into a string. */
+function safeString(x: unknown): string {
+  try {
+    return typeof x === 'string' ? x : String(x);
+  } catch {
+    try {
+      return Object.prototype.toString.call(x); // "[object Object]", never throws on plain values
+    } catch {
+      return '';
+    }
+  }
+}
+
+/**
+ * Cuts to MAX_ERROR_LENGTH. Runs after toStorableText, so the escapes it
+ * added count toward the limit; slicing can split a surrogate pair, and
+ * toWellFormed repairs that half.
+ */
+function limitLength(text: string): string {
+  return text.length > MAX_ERROR_LENGTH ? (text.slice(0, MAX_ERROR_LENGTH - 1) + '…').toWellFormed() : text;
 }
 
 /**
@@ -118,7 +179,10 @@ export async function failJob(
        AND j.status = 'RUNNING'
        AND j.lease_version = $2
      RETURNING j.status`,
-    [ref.id, ref.leaseVersion, error, retryDelayMs],
+    // Cleaned here too, not only in describeError: this is the one place
+    // last_error is written for a failure, so no caller can make the write
+    // fail (and leave the job RUNNING) by passing unstorable text.
+    [ref.id, ref.leaseVersion, toStorableText(error), retryDelayMs],
   );
   return rows[0]?.status ?? null;
 }

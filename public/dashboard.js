@@ -9,6 +9,7 @@
 
   const REFRESH_MS = 2000;
   const PAGE_SIZE = 50;
+  const TYPE_PATTERN = /^[A-Za-z0-9_.:-]{1,100}$/;
   const STATUSES = ['READY', 'RUNNING', 'DONE', 'DEAD', 'CANCELLED'];
   const LABEL = { READY: 'Ready', RUNNING: 'Running', DONE: 'Done', DEAD: 'Dead', CANCELLED: 'Cancelled' };
 
@@ -231,9 +232,14 @@
       updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
       updated.classList.remove('stale');
     } catch (err) {
-      const updated = $('updated');
-      updated.textContent = `Cannot reach the API (${err.message}); retrying…`;
-      updated.classList.add('stale');
+      if (err.status === 400) {
+        // The API answered: the request was wrong, not the connection.
+        showMessage(`The API rejected the filter: ${err.message}`, true);
+      } else {
+        const updated = $('updated');
+        updated.textContent = `Cannot reach the API (${err.message}); retrying…`;
+        updated.classList.add('stale');
+      }
     } finally {
       state.inFlight = false;
       state.timer = setTimeout(refresh, REFRESH_MS);
@@ -256,7 +262,17 @@
     $('filter-type').addEventListener('input', (e) => {
       clearTimeout(typeTimer);
       typeTimer = setTimeout(() => {
-        state.type = e.target.value.trim();
+        const value = e.target.value.trim();
+        // Same rule as the API (job types are letters, digits and _ . : -).
+        // Checked here so a typo shows a hint instead of a failed refresh.
+        const valid = value === '' || TYPE_PATTERN.test(value);
+        e.target.setAttribute('aria-invalid', String(!valid));
+        if (!valid) {
+          showMessage('Type filter: use only letters, digits and _ . : - (the list still shows the last valid filter).', true);
+          return;
+        }
+        showMessage('');
+        state.type = value;
         resetPaging();
         void refresh();
       }, 300);
